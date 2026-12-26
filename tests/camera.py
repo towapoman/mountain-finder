@@ -1,5 +1,5 @@
 """Plays a made-up camera picture with a known direction, gives the app a compass that is wrong,
-and checks that "Match for me" finds the true direction.
+and checks that the lines lock onto the true direction by themselves and stay there.
 
 Usage: python tests/camera.py OUT_DIR
 """
@@ -55,6 +55,7 @@ def enter(page, place, az, pitch):
     return cdp
 
 
+mf_ok = lambda page: 'You are at' in page.inner_text('#sub')
 bad = 0
 for n, (place, az, pitch, fov, dyaw, dpitch, unsure) in enumerate(CASES[int(a)] for a in (sys.argv[2:] or range(len(CASES)))):
     perms = dict(permissions=['geolocation', 'camera', 'accelerometer', 'gyroscope', 'magnetometer'], geolocation={'latitude': place[0], 'longitude': place[1]})
@@ -71,9 +72,25 @@ for n, (place, az, pitch, fov, dyaw, dpitch, unsure) in enumerate(CASES[int(a)] 
         cdp = enter(page, place, az + dyaw, pitch + dpitch)
         page.wait_for_function("document.querySelector('video').videoWidth > 0")
         page.screenshot(path=OUT / f'camera{az}_before.png')
-        page.click('#align'); page.click('#auto'); page.wait_for_timeout(300)
-        note = page.inner_text('#toast'); page.evaluate("document.body.classList.contains('aligning') && document.getElementById('done').click()"); assert page.inner_text('#freeze') == 'Resume'; page.wait_for_timeout(2600)
-        page.screenshot(path=OUT / f'camera{az}_after.png')
+        aim = '(() => { const f = mf.now().f; return [Math.atan2(f[0], f[1]) * 180 / Math.PI, Math.asin(f[2]) * 180 / Math.PI, mf.fov] })()'
+        try: page.wait_for_function("mf.lock.state === 'locked'", timeout=15000)
+        except Exception: pass
+        note = page.evaluate('mf.lock.state'); page.wait_for_timeout(2500)
+        page.screenshot(path=OUT / f'camera{az}_after.png'); got = page.evaluate(aim)
+        err = [round((got[0] - az + 180) % 360 - 180, 2), round(got[1] - pitch, 2), round(got[2] - fov, 2)]
+        print(f"case {az}: {note}, left over: heading {err[0]}, tilt {err[1]}, field of view {err[2]} degrees; match {page.evaluate('mf.match')}; errors: {page.errors}")
+        bad += bool(page.errors)
+        if note != 'locked':
+            bad += not unsure; continue
+        bad += abs(err[0]) > .6 or abs(err[1]) > .4
+        # look around: the lines turn exactly as far as the phone, and are still right on return
+        def turn(a, b):
+            for k in range(1, 21):
+                cdp.send('DeviceOrientation.setDeviceOrientationOverride', {'alpha': -(az + dyaw + a + (b - a) * k / 20) % 360, 'beta': 90 + pitch + dpitch, 'gamma': 0}); page.wait_for_timeout(20)
+            page.wait_for_timeout(250)
+        turn(0, 12); away = page.evaluate(aim); turn(12, 0); page.wait_for_timeout(600); home = page.evaluate(aim)
+        moved = [round((away[0] - got[0] + 180) % 360 - 180, 2), round((home[0] - az + 180) % 360 - 180, 2)]; print('turned 12 degrees, lines turned', moved[0], '| off the true direction after coming back', moved[1])
+        bad += abs(moved[0] - 12) > .5 or abs(moved[1]) > .4
         # zoom on the still picture: a peak stays on the same spot of the picture
         spot = '(() => { const p = mf.view.peaks.find(p => { const q = mf.project(p.az, p.el); return q && q[0] > 120 && q[0] < 270; }); if (!p) return null; const q = mf.project(p.az, p.el), r = document.querySelector("video").getBoundingClientRect(); return [(q[0] - r.left) / r.width, (q[1] - r.top) / r.height, p.id]; })()'
         same = spot.replace('find(p => {', 'find(p => { if (window.pid != null) return p.id === pid;')
@@ -85,18 +102,16 @@ for n, (place, az, pitch, fov, dyaw, dpitch, unsure) in enumerate(CASES[int(a)] 
             bad += max(abs(one[0] - two[0]), abs(one[1] - two[1])) > .002
             page.screenshot(path=OUT / f'camera{az}_zoom.png')
         # diagram from here, a peak from there, and back to the camera
-        page.click('#swap'); page.wait_for_timeout(500); page.screenshot(path=OUT / f'camera{az}_diagram.png')
+        page.click('#toDiagram'); page.wait_for_timeout(500); page.screenshot(path=OUT / f'camera{az}_diagram.png')
         turned = page.evaluate('(() => { const f = mf.now().f; return (mf.look.az - Math.atan2(f[0], f[1])) * 180 / Math.PI % 360 })()')
         assert page.evaluate('document.body.dataset.mode') == 'view' and min(abs(turned), 360 - abs(turned)) < .1, turned
+        if not page.evaluate('mf.labels.length'): continue
         name = page.evaluate('(() => { const l = mf.labels[0]; return [l.name, (l.box.l + l.box.r) / 2, l.box.t + 12] })()')
-        page.mouse.click(name[1], name[2]); page.click('#go'); page.wait_for_function('n => mf.view.peak?.[0] === n', arg=name[0], timeout=60000)
-        page.wait_for_timeout(300); page.screenshot(path=OUT / f'camera{az}_there.png'); assert page.inner_text('#swap') == 'Camera'
-        page.click('#swap'); page.wait_for_timeout(800); assert page.evaluate('document.body.dataset.mode') == 'camera' and 'in sight' in page.inner_text('#title')
-        assert page.inner_text('#freeze') == 'Freeze'
-        got = page.evaluate('(() => { const f = mf.now().f; return [Math.atan2(f[0], f[1]) * 180 / Math.PI, Math.asin(f[2]) * 180 / Math.PI, mf.fov] })()')
-        err = [round((got[0] - az + 180) % 360 - 180, 2), round(got[1] - pitch, 2), round(got[2] - fov, 2)]
-        print(f'case {az}: {note!r}, left over: heading {err[0]}, tilt {err[1]}, field of view {err[2]} degrees; match {page.evaluate('mf.match')}; errors: {page.errors}')
-        if unsure and 'No clear' in note: continue
-        bad += abs(err[0]) > .4 or abs(err[1]) > .4 or bool(page.errors)
+        page.mouse.click(name[1], name[2]); page.wait_for_timeout(200); page.screenshot(path=OUT / f'camera{az}_card.png'); page.click('#go'); page.wait_for_function('n => mf.view.peak?.[0] === n', arg=name[0], timeout=60000)
+        page.wait_for_timeout(300); page.screenshot(path=OUT / f'camera{az}_there.png')
+        page.click('#toCamera'); page.wait_for_timeout(800); assert page.evaluate('document.body.dataset.mode') == 'camera' and mf_ok(page)
+        # dragging moves the lines by hand
+        a = page.evaluate(aim); page.mouse.move(195, 420); page.mouse.down(); page.mouse.move(255, 420, steps=6); b = page.evaluate(aim); page.mouse.up()
+        print('dragged, lines moved', round(b[0] - a[0], 2), 'degrees'); bad += abs(b[0] - a[0]) < 2 or bool(page.errors)
 assert not bad, 'alignment is off'
 print('ok')

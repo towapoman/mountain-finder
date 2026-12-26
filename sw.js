@@ -1,6 +1,6 @@
 // Offline: terrain never changes under the same name, so keep it. Everything else: network first.
 const SHELL = 'shell-1', TERRAIN = 'terrain-1';
-const FILES = ['./', 'style.css', 'icon.svg', 'app.webmanifest', 'js/app.js', 'js/geo.js', 'js/pose.js', 'js/align.js', 'js/follow.js', 'js/worker.js', 'js/view.js', 'js/terrain.js', 'data/peaks.json', 'data/terrain/index.json'];
+const FILES = ['./', 'style.css', 'icon.svg', 'app.webmanifest', 'js/app.js', 'js/geo.js', 'js/pose.js', 'js/align.js', 'js/follow.js', 'js/locker.js', 'js/worker.js', 'js/view.js', 'js/terrain.js', 'data/peaks.json', 'data/terrain/index.json'];
 addEventListener('install', e => { skipWaiting(); e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES))); });
 addEventListener('activate', e => e.waitUntil((async () => { for (const k of await caches.keys()) if (k !== SHELL && k !== TERRAIN && /^(shell|terrain)-/.test(k)) await caches.delete(k); await clients.claim(); })()));
 addEventListener('fetch', e => {

@@ -7,7 +7,7 @@ Point your phone at the mountains of Asturias. The app draws their outline over 
 - **Android:** install `mountain-finder.apk` from the latest release. It works without signal.
 - **Browser:** serve this folder over https (or localhost) and open it. Camera and sensors need https.
 
-The compass of a phone is often 5 to 15 degrees off. Tap **Align**, then **Match for me**, or drag the line onto the mountains. The picture stays frozen until you tap **Resume**; after that the gyroscope keeps the line in place.
+The compass of a phone is often 5 to 15 degrees off. Hold the phone still on the skyline: the app matches the computed skyline with the one in the picture and locks on. From then on the gyroscope carries the lines while you look around, and small matches keep them right. Drag the line to move it by hand; tap **Locked on** to search again.
 
 ## How it works
 

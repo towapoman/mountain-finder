@@ -43,13 +43,15 @@ function blur(a, w, h, r) {
 
 /* view.top: skyline elevation per column. b: camera basis now. focal: focal length in pixels of
    the small picture. Returns {yaw, pitch, roll, scale} to add, or null when unsure. */
-export function autoAlign(rgba, w, h, top, b, focal) {
+export function autoAlign(rgba, w, h, top, b, focal, near = false) {
+  // near: only a small correction, once the lines already sit on the mountains
+  const YAW = near ? 2.5 : 16, PITCH = near ? 2 : 5, STEP = near ? 0.25 : 0.5, ZOOM = near ? 0.05 : 0.16, ROLL = near ? 2.5 : 4;
   const edges = edgeMap(rgba, w, h), fine = thin(edges, w, h), wide = blur(edges, w, h, 2), cols = top.length;
   const mid = Math.atan2(b.f[0], b.f[1]), half = Math.atan(Math.hypot(w, h) / 2 / focal) + 18 * D2R;
   const dirs = [], stepC = 6;
   for (let a = -half; a <= half; a += stepC / cols * 2 * Math.PI) {
     const c = (Math.round((mid + a) / (2 * Math.PI) * cols) % cols + cols) % cols;
-    dirs.push(direction(c / cols * 2 * Math.PI, top[c]));
+    if (top[c] === top[c]) dirs.push(direction(c / cols * 2 * Math.PI, top[c]));
   }
   const score = (map, yaw, pitch, roll, scale) => {
     const q = adjust(b, yaw, pitch, roll), F = focal * scale;
@@ -65,7 +67,7 @@ export function autoAlign(rgba, w, h, top, b, focal) {
     return n < 12 || n < inX * 0.6 ? 0 : s / inX;
   };
   const all = [];
-  for (let y = -16; y <= 16.01; y += 0.5) for (let p = -5; p <= 5.01; p += 0.5) all.push([score(wide, y * D2R, p * D2R, 0, 1), y, p]);
+  for (let y = -YAW; y <= YAW + .01; y += STEP) for (let p = -PITCH; p <= PITCH + .01; p += STEP) all.push([score(wide, y * D2R, p * D2R, 0, 1), y, p]);
   all.sort((m, n) => n[0] - m[0]);
   const polish = ([, y, p]) => {
     let best = [score(fine, y * D2R, p * D2R, 0, 1), y * D2R, p * D2R, 0, 1];
@@ -73,7 +75,7 @@ export function autoAlign(rgba, w, h, top, b, focal) {
       const from = best;
       for (const dy of [-1, 0, 1]) for (const dp of [-1, 0, 1]) for (const dr of [-1, 0, 1]) for (const ds of [-1, 0, 1]) {
         const t = [0, from[1] + dy * size * 0.4 * D2R, from[2] + dp * size * 0.3 * D2R, from[3] + dr * size * 0.6 * D2R, from[4] * (1 + ds * size * 0.02)];
-        if (Math.abs(t[3]) > 4 * D2R || Math.abs(t[4] - 1) > 0.16) continue;
+        if (Math.abs(t[3]) > ROLL * D2R || Math.abs(t[4] - 1) > ZOOM) continue;
         t[0] = score(fine, t[1], t[2], t[3], t[4]);
         if (t[0] > best[0]) best = t;
       }

@@ -43,7 +43,7 @@ export function computeView(mos, lat, lon, h0, progress = () => {}) {
         if (d > 3000 && slope(TOP, d, h0, R) < max) break;
       } else { la += dla; lo += dlo; }
       const m = mos[L], x = (lo - m.lon0) / m.step, y = (la - m.lat0) / m.step, xi = x | 0, yi = y | 0;
-      const inside = x >= 2 && y >= 2 && xi < m.W - 3 && yi < m.H - 3, near = inside && d < 3000;
+      const inside = x >= 2 && y >= 2 && xi < m.W - 3 && yi < m.H - 3, near = inside && d < 3000, soft = inside && d < 12000;
       let h = 0, a00 = 0, a10 = 0, a01 = 0, a11 = 0, fx = 0, fy = 0;      // past the edge of the data lies sea
       if (inside) {
         const k = yi * m.W + xi, q = m.a;
@@ -65,7 +65,7 @@ export function computeView(mos, lat, lon, h0, progress = () => {}) {
       else {
         const cell = m.step * 111000;
         let gx, gy;
-        if (near) { gx = (smooth(m, x + .5, y) - smooth(m, x - .5, y)) / (cell * Math.cos(la * D2R)); gy = (smooth(m, x, y + .5) - smooth(m, x, y - .5)) / cell; }
+        if (soft) { gx = (smooth(m, x + .5, y) - smooth(m, x - .5, y)) / (cell * Math.cos(la * D2R)); gy = (smooth(m, x, y + .5) - smooth(m, x, y - .5)) / cell; }
         else { gx = ((a10 - a00) * (1 - fy) + (a11 - a01) * fy) / (cell * Math.cos(la * D2R));
           gy = ((a01 - a00) * (1 - fx) + (a11 - a10) * fx) / cell; }
         // light from the north-west, 40 degrees up
@@ -82,7 +82,32 @@ export function computeView(mos, lat, lon, h0, progress = () => {}) {
   start[COLS] = el.n;
   const v = { lat, lon, h0, start, el: el.done(), dist: dist.done(), shade: shade.done(), top, topD };
   v.ridges = ridgeLines(v);
+  v.color = paint(v, fr);
   return v;
+}
+
+// Colour of every visible sample: land by height, lit from the north-west, fading into the haze
+const LAND = [[0, 118, 156, 92], [600, 138, 163, 98], [1200, 170, 166, 112], [1700, 184, 170, 138], [2200, 201, 193, 178], [2700, 226, 222, 214]];
+const HAZE = [178, 204, 222];
+function paint(v, fr) {
+  const out = new Uint32Array(v.el.length);
+  for (let c = 0; c < COLS; c++) {
+    const R = fr.radius(c / COLS * 2 * Math.PI);
+    for (let i = v.start[c]; i < v.start[c + 1]; i++) {
+      const d = v.dist[i], s = v.shade[i], far = 1 - Math.exp(-d / 48000); let r, g, b;
+      if (s >= 254) { r = 92; g = 148; b = 178; }
+      else {
+        const h = v.h0 + d * Math.tan(v.el[i] - REFRACTION * d / R / 2) + d * d / R / 2;
+        let k = 1; while (k < LAND.length - 1 && h > LAND[k][0]) k++;
+        const A = LAND[k - 1], B = LAND[k], f = Math.max(0, Math.min(1, (h - A[0]) / (B[0] - A[0]))), q = 0.34 + s / 253 * 0.72, blue = Math.max(0, 1 - q) * 0.55;
+        r = (A[1] + (B[1] - A[1]) * f) * q; g = (A[2] + (B[2] - A[2]) * f) * q; b = (A[3] + (B[3] - A[3]) * f) * q;
+        r += (72 - r) * blue; g += (92 - g) * blue; b += (128 - b) * blue;       // shadows take the colour of the sky
+      }
+      r += (HAZE[0] - r) * far; g += (HAZE[1] - g) * far; b += (HAZE[2] - b) * far;
+      out[i] = 0xff000000 | Math.min(255, b) << 16 | Math.min(255, g) << 8 | Math.min(255, r);
+    }
+  }
+  return out;
 }
 
 // Joins the crests of neighbouring rays into lines: [count, (column, elevation, distance) * count, ...]

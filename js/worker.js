@@ -17,7 +17,7 @@ onmessage = async ({ data: m }) => {
     const v = computeView(mos, m.lat, m.lon, ground + (m.eye || 2), p => postMessage({ id, progress: 0.7 + p * 0.3 }));
     v.ground = ground;
     v.peaks = visiblePeaks(v, mos, peaks);
-    postMessage({ id, view: v }, [v.start.buffer, v.el.buffer, v.dist.buffer, v.shade.buffer, v.top.buffer, v.topD.buffer, v.ridges.buffer]);
+    postMessage({ id, view: v }, [v.start.buffer, v.el.buffer, v.dist.buffer, v.shade.buffer, v.top.buffer, v.topD.buffer, v.ridges.buffer, v.color.buffer]);
   } catch (e) {
     postMessage({ id, error: e.message });
   }

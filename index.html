@@ -26,16 +26,10 @@
 <div id="progress" hidden><i></i></div>
 <p id="toast" role="status" hidden></p>
 
-<nav id="tools">
-  <button id="align">Align</button>
-  <button id="freeze" aria-pressed="false">Freeze</button>
-  <button id="swap">Diagram</button>
-</nav>
-
-<section id="aligner" hidden>
-  <p>Picture frozen. Tap Match, or drag the line onto the mountains and pinch to resize it.</p>
-  <div><button id="auto">Match for me</button><button id="reset">Reset</button><button id="done" class="main">Done</button></div>
-</section>
+<div id="tools">
+  <button id="lock" data-state="search"><i></i><span id="lockText" role="status">Finding the mountains</span></button>
+  <nav id="modes"><button id="toCamera" aria-pressed="true">Camera</button><button id="toDiagram" aria-pressed="false">Diagram</button></nav>
+</div>
 
 <section id="card" hidden>
   <button id="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -56,6 +50,7 @@
 <dialog id="search">
   <form method="dialog"><input id="q" type="search" placeholder="Peak name" autocomplete="off" aria-label="Peak name"><button>Cancel</button></form>
   <ul id="hits"></ul>
+  <small>Terrain: MDT25 CC-BY 4.0 <a href="https://www.scne.es/">scne.es</a>, <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Tilezen Joerd</a>. Names: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Not for navigation.</small>
 </dialog>
 <script type="module" src="js/app.js"></script>
 </body>
