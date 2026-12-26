@@ -1,0 +1,36 @@
+name: Android app
+on:
+  push: { branches: [main], paths: ['android/**', 'js/**', 'data/**', 'index.html', 'style.css', '.github/workflows/apk.yml'] }
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/key.jks"
+          export KEYSTORE=$RUNNER_TEMP/key.jks
+          DEBUG=1 bash android/build.sh ${{ github.run_number }} && cp android/out/mountain-finder.apk "$RUNNER_TEMP/test.apk"
+          bash android/build.sh ${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with: { name: mountain-finder-apk, path: android/out/mountain-finder.apk, compression-level: 0 }
+      - name: Allow the emulator to use KVM
+        run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Try it on an emulated phone
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
+          script: bash android/try.sh "$RUNNER_TEMP/test.apk"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: android/out/shots }

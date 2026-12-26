@@ -1,0 +1,83 @@
+"""Plays a made-up camera picture with a known direction, gives the app a compass that is wrong,
+and checks that "Match for me" finds the true direction.
+
+Usage: python tests/camera.py OUT_DIR
+"""
+import base64, json, sys
+from pathlib import Path
+import numpy as np
+from PIL import Image, ImageFilter
+from common import app
+from camera_cases import CASES
+
+OUT = Path(sys.argv[1]); OUT.mkdir(parents=True, exist_ok=True)
+W, H = 720, 1080      # Chrome's stand-in camera crops anything taller
+RENDER = """async ({w, h, az, pitch, fov}) => {
+  const {fromAngles} = mf, b = fromAngles(az, pitch), F = h / 2 / Math.tan(fov / 2), v = mf.view, out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const a = (x + .5 - w / 2) / F, u = -(y + .5 - h / 2) / F, d = b.f.map((q, i) => q + b.r[i] * a + b.u[i] * u);
+    const c = (Math.round(Math.atan2(d[0], d[1]) / 2 / Math.PI * 7200) + 7200) % 7200, el = Math.atan2(d[2], Math.hypot(d[0], d[1]));
+    let i = v.start[c]; const e = v.start[c + 1]; while (i < e && v.el[i] < el) i++;
+    out[y * w + x] = i === e ? 0 : 1 + Math.min(250, Math.log2(1 + v.dist[i] / 1000) * 30);
+  }
+  let s = ''; for (let i = 0; i < out.length; i += 30000) s += String.fromCharCode(...out.subarray(i, i + 30000)); return btoa(s);
+}"""
+
+
+def picture(code):
+    """Hazy hills under a sky with soft clouds, plus grain."""
+    rng = np.random.default_rng(1); y = np.linspace(0, 1, H)[:, None]
+    cloud = np.asarray(Image.fromarray(rng.integers(0, 255, (24, 14), np.uint8)).resize((W, H), Image.BICUBIC), float) / 255
+    t = np.clip(code / 200, 0, 1)
+    tex = np.asarray(Image.fromarray(rng.integers(0, 255, (H // 6, W // 6), np.uint8)).resize((W, H)), float) / 255 - .5
+    img = np.zeros((H, W, 3))
+    for k, (sky0, sky1, near, far) in enumerate([(120, 205, 60, 165), (165, 215, 80, 182), (215, 225, 55, 200)]):
+        img[..., k] = np.where(code == 0, sky0 + (sky1 - sky0) * y + (cloud > .6) * (cloud - .6) * 90, near + (far - near) * t + tex * 50 * (1 - t))
+    im = Image.fromarray(np.clip(img + rng.normal(0, 5, img.shape), 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(.8))
+    return im
+
+
+def y4m(im, path):
+    yuv = np.asarray(im.convert('YCbCr'))
+    planes = yuv[..., 0].tobytes() + yuv[::2, ::2, 1].tobytes() + yuv[::2, ::2, 2].tobytes()
+    path.write_bytes(f'YUV4MPEG2 W{W} H{H} F10:1 Ip A1:1 C420jpeg\n'.encode() + (b'FRAME\n' + planes) * 3)
+
+
+def enter(page, place, az, pitch):
+    cdp = page.context.new_cdp_session(page)
+    page.context.set_geolocation({'latitude': place[0], 'longitude': place[1], 'accuracy': 8})
+    page.click('#camera')
+    page.wait_for_function('mf.view', timeout=90000)
+    for i in range(40):      # a stream of slightly shaky readings, like a phone in the hand
+        cdp.send('DeviceOrientation.setDeviceOrientationOverride', {'alpha': (-az + .05 * (i % 2)) % 360, 'beta': 90 + pitch, 'gamma': 0})
+        page.wait_for_timeout(25)
+    page.wait_for_function('mf.pose.ready'); page.wait_for_timeout(300)
+    return cdp
+
+
+bad = 0
+for n, (place, az, pitch, fov, dyaw, dpitch, unsure) in enumerate(CASES[int(a)] for a in (sys.argv[2:] or range(len(CASES)))):
+    perms = dict(permissions=['geolocation', 'camera', 'accelerometer', 'gyroscope', 'magnetometer'], geolocation={'latitude': place[0], 'longitude': place[1]})
+    flags = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream']
+    clip = OUT / f'clip{az}.y4m'
+    if not (OUT / f'top{az}.json').exists():      # the made-up picture is kept for the next run
+        with app(flags, **perms) as page:
+            enter(page, place, az, pitch)
+            top = page.evaluate('[...mf.view.top]')
+            code = page.evaluate(RENDER, dict(w=W, h=H, az=np.radians(az), pitch=np.radians(pitch), fov=np.radians(fov)))
+        im = picture(np.frombuffer(base64.b64decode(code), np.uint8).reshape(H, W)); y4m(im, clip)
+        im.save(OUT / f'frame{az}.png'); (OUT / f'top{az}.json').write_text(json.dumps(top))
+    with app(flags + [f'--use-file-for-fake-video-capture={clip}'], **perms) as page:
+        cdp = enter(page, place, az + dyaw, pitch + dpitch)
+        page.wait_for_function("document.querySelector('video').videoWidth > 0")
+        page.screenshot(path=OUT / f'camera{az}_before.png')
+        page.click('#align'); page.click('#auto'); page.wait_for_timeout(300)
+        note = page.inner_text('#toast'); page.click('#done'); page.wait_for_timeout(2600)
+        page.screenshot(path=OUT / f'camera{az}_after.png')
+        got = page.evaluate('(() => { const f = mf.pose.current().f; return [Math.atan2(f[0], f[1]) * 180 / Math.PI, Math.asin(f[2]) * 180 / Math.PI, mf.fov] })()')
+        err = [round((got[0] - az + 180) % 360 - 180, 2), round(got[1] - pitch, 2), round(got[2] - fov, 2)]
+        print(f'case {az}: {note!r}, left over: heading {err[0]}, tilt {err[1]}, field of view {err[2]} degrees; match {page.evaluate('mf.match')}; errors: {page.errors}')
+        if unsure and 'No clear' in note: continue
+        bad += abs(err[0]) > .4 or abs(err[1]) > .4 or bool(page.errors)
+assert not bad, 'alignment is off'
+print('ok')
