@@ -32,7 +32,7 @@ js("document.getElementById('camera').click()")
 checks = {'mountains worked out from GPS': wait('!!mf.view', 150), 'motion sensor': wait('mf.pose.ready', 20), 'camera picture': wait("document.querySelector('video').videoWidth > 0", 20)}
 checks['lines drawn per picture'] = wait('mf.inStep', 10); time.sleep(3); shot('2-camera'); checks['no stale message'] = 'No location' not in js("document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent")
 print('title', js("document.getElementById('title').textContent + ' / ' + document.getElementById('sub').textContent"), '| message', js("document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent"), '| zoom range', js("JSON.stringify(document.querySelector('video').srcObject.getVideoTracks()[0].getCapabilities().zoom || null)"), '| compass known', js('mf.pose.offset !== null'))
-js("document.getElementById('in').click()"); time.sleep(3); shot('2-zoomed'); print('zoom', js('mf.zoom'), 'by the camera', js('mf.lens')); checks['zoom'] = js('mf.zoom') > 1.5
+js("mf.scaleBy(1.6)"); time.sleep(3); shot('2-zoomed'); print('zoom', js('mf.zoom'), 'by the camera', js('mf.lens')); checks['zoom'] = js('mf.zoom') > 1.5
 js("mf.openView(mf.peaks.find(p => p[0] === 'Peña Ubiña'))"); checks['view from a peak'] = wait("mf.view?.peak?.[0] === 'Peña Ubiña'", 150)
 time.sleep(3); shot('3-view')
 subprocess.run('adb shell input keyevent 4', shell=True); checks['back button'] = wait("document.body.dataset.mode === 'camera'", 12)

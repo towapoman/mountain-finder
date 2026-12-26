@@ -35,6 +35,7 @@ class Updates {
     private final int built;
     private final boolean debug;
     private File dir;      // files of the update in use, or null
+    private int running;   // its number; the stored one may already be the next
 
     Updates(Context c) {
         app = c.getApplicationContext();
@@ -51,15 +52,16 @@ class Updates {
         File d = folder(have);
         if (have > built && new File(d, "index.html").exists()) {
             dir = d;
+            running = have;
             if (prefs.getInt("proven", 0) != have) prefs.edit().putInt("starts", prefs.getInt("starts", 0) + 1).commit();
         }
         File[] all = app.getFilesDir().listFiles();
         if (all != null) for (File f : all) if (f.getName().startsWith("www-") && !f.equals(dir)) delete(f);
     }
 
-    int version() { return dir == null ? built : prefs.getInt("version", built); }
+    int version() { return dir == null ? built : running; }
 
-    void works() { prefs.edit().putInt("proven", prefs.getInt("version", 0)).putInt("starts", 0).apply(); }
+    void works() { if (dir != null) prefs.edit().putInt("proven", running).putInt("starts", 0).apply(); }
 
     InputStream open(String path) throws IOException {
         if (dir != null) {

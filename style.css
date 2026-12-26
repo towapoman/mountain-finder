@@ -24,10 +24,7 @@ button svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke
 #tools { position: fixed; bottom: calc(16px + env(safe-area-inset-bottom)); left: 0; right: 0; display: flex; justify-content: center; gap: 8px; pointer-events: none; }
 #tools button { pointer-events: auto; background: rgb(255 255 255 / .92); }
 #tools button[aria-pressed=true] { background: var(--line); }
-#zoomer { position: fixed; right: calc(12px + env(safe-area-inset-right)); bottom: calc(84px + env(safe-area-inset-bottom)); display: grid; border-radius: 12px; overflow: hidden; background: rgb(255 255 255 / .92); }
-#zoomer button { width: 48px; padding: 0; border-radius: 0; background: none; font-size: 24px; }
-#zoomer #zoom { font-size: 14px; font-variant-numeric: tabular-nums; }
-body.aligning #tools, body.picked #tools, body.aligning #zoomer, body.picked #zoomer { display: none; }
+body.aligning #tools, body.picked #tools { display: none; }
 #aligner, #card { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); max-width: 460px; margin: auto; background: #fff; border-radius: 16px; padding: 16px; }
 #aligner p { margin: 0 0 12px; }
 #aligner div { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -61,3 +58,4 @@ dialog li button { width: 100%; background: none; border-radius: 0; border-botto
 dialog li span { font-weight: 400; font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 @media (max-height: 500px) { #where { flex: 0 1 auto; margin: 0 auto; padding: 4px 16px; } #tools { justify-content: flex-end; padding-right: calc(12px + env(safe-area-inset-right)); } }
+body[data-mode=view] #tools { bottom: calc(74px + env(safe-area-inset-bottom)); }

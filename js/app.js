@@ -11,7 +11,7 @@ let mode = 'home', view = null, peaks = [], picked = null, aligning = false, fro
 const NATIVE = window.Phone;                             // set inside the Android app
 const realFov = NATIVE?.fov() || 0, BASE = realFov > 40 && realFov < 100 ? realFov : 63;
 let zoom = 1, fov = store.get('fov') || BASE;             // degrees across the long side of the picture
-let look = { az: 0, el: 0, ppr: 700, base: 700 };                  // panorama: centre and pixels per radian
+let look = { az: 0, el: 0, ppr: 700 };                  // panorama: centre and pixels per radian
 let here = null, camView = null, history = [], labels = [], shown = new Map();
 const pose = new Pose(() => { dirty = true; });
 
@@ -61,7 +61,7 @@ const metres = h => h.toLocaleString('en-US') + ' m';
 const WIND = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
 
 function setMode(m) {
-  mode = m; document.body.dataset.mode = m; picked = null; shown.clear(); showCard(); setAlign(false); dirty = true;
+  mode = m; document.body.dataset.mode = m; $('swap').textContent = m === 'view' ? 'Camera' : 'Diagram'; picked = null; shown.clear(); showCard(); setAlign(false); dirty = true;
 }
 function setTitle(a, b = '') { $('title').textContent = a; $('sub').textContent = b; }
 
@@ -71,7 +71,8 @@ async function openCamera() {
   // the motion prompt must come straight from the tap on iPhone
   const motion = Pose.allow().catch(() => false);
   setMode('camera'); setTitle('Finding you…'); zoom = 1; showZoom(); setFreeze(false);
-  view = camView;
+  view = camView; if (camView) cameraTitle();
+  if (here && camView && frame(here.lat, here.lon).to(camView.lat, camView.lon)[1] > 60) locate();     // walked on meanwhile
   const cam = startVideo();
   startLocation();
   const allowed = await motion; if (allowed || NATIVE) pose.start(); if (!allowed && !NATIVE) toast('Allow motion access so the app knows where you point the phone.', 0);
@@ -140,11 +141,21 @@ async function openView(p, from) {
     // face the place we came from, else the highest skyline
     look.az = back ? back[0] : [...v.peaks].sort((a, b) => rank(b) - rank(a))[0]?.az || 0;
     v.from = back && { az: back[0], d: back[1], name: from.name };
-    look.ppr = W / (Math.min(75, 60 * Math.max(1, W / H)) * D2R); look.el = -3 * D2R; look.base = look.ppr; limitLook(); showZoom();
+    look.ppr = W / (Math.min(75, 60 * Math.max(1, W / H)) * D2R); look.el = -3 * D2R; limitLook();
     dirty = true;
   } catch (e) { setTitle(old.title, old.sub); toast(explain(e)); }
   $('go').disabled = false;
 }
+// The same mountains from where you stand, drawn without the camera, facing the same way
+function openHere() {
+  if (!camView || !pose.ready) return toast('Wait until the mountains are drawn.');
+  const b = now(), F = focal();
+  history.push({ mode, view, look: { ...look }, title: $('title').textContent, sub: $('sub').textContent });
+  setMode('view'); view = camView; view.from = null; setTitle('View from here', `You are at ${metres(Math.round(view.ground))}`);
+  look = { az: (heading(b) + TAU) % TAU, el: elevation(b), ppr: F }; limitLook(); toast(''); dirty = true;
+}
+$('swap').onclick = () => { if (mode === 'camera') return openHere(); job++; $('progress').hidden = true; history = []; openCamera(); };
+
 function goBack() {
   if (picked) { picked = null; showCard(); dirty = true; return; }
   if (mode === 'view' && history.length) {
@@ -244,7 +255,7 @@ function drawLabels(c) {
   // fewer small names when zoomed out: the closer you zoom, the lower the bar
   const bar = 0.6 - 1.5 * Math.log2(Math.max(.5, proj.F / 700));
   labels = []; const now = new Map(), max = Math.ceil(W / 42), hit = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
-  const taken = [...document.querySelectorAll('#bar > *, #tools button, #zoomer, #toast')].map(e => e.getBoundingClientRect()).filter(r => r.width).map(r => ({ l: r.left - 4, r: r.right + 4, t: r.top - 4, b: r.bottom + 4 }));
+  const taken = [...document.querySelectorAll('#bar > *, #tools button, #toast')].map(e => e.getBoundingClientRect()).filter(r => r.width).map(r => ({ l: r.left - 4, r: r.right + 4, t: r.top - 4, b: r.bottom + 4 }));
   if (mode === 'view') taken.push({ l: 0, r: W, t: H - (view.from ? 64 : 26), b: H });
   for (const o of list) {
     if (labels.length >= max || (labels.length > 2 && o.s < bar)) break;
@@ -329,14 +340,12 @@ over.addEventListener('wheel', e => { e.preventDefault(); scaleBy(Math.exp(-e.de
 
 function limitLook() { look.ppr = Math.max(W / (150 * D2R), Math.min(W / (2 * D2R), look.ppr)); const m = 55 * D2R; look.el = Math.max(-m, Math.min(m, look.el)); }
 function scaleBy(k) {
-  if (mode === 'view') { look.ppr *= k; limitLook(); showZoom(); }
+  if (mode === 'view') { look.ppr *= k; limitLook(); }
   else if (aligning) { fovByHand = true; fov = Math.max(35, Math.min(100, 2 * R2D * Math.atan(Math.tan(fov * D2R / 2) / k))); }
   else { zoom = Math.max(frozen ? lens : 1, Math.min(MAXZOOM, zoom * k)); showZoom(); useLens(); }
   dirty = true;
 }
 function showZoom() {
-  const z = mode === 'view' ? look.ppr / look.base : zoom;
-  $('zoom').textContent = (z < 9.95 ? z.toFixed(1).replace('.0', '') : Math.round(z)) + '×';
   video.style.transform = `scale(${zoom / lens})`;
 }
 /* The camera's own zoom gives a sharper picture than enlarging it. lens = how much of the zoom the
@@ -358,7 +367,6 @@ async function setLens() {
 }
 let lastWant = 0;
 const nextFrames = n => new Promise(done => { const go = () => n-- > 0 && stream && video.requestVideoFrameCallback ? video.requestVideoFrameCallback(go) : done(); setTimeout(done, 600); go(); });
-function glide(k) { const steps = 8; let i = 0; (function go() { if (i++ < steps) { scaleBy(k ** (1 / steps)); requestAnimationFrame(go); } })(); }
 
 function tap(x, y) {
   if (!view || !proj || aligning) return;
@@ -390,7 +398,7 @@ function showCard() {
   $('card').querySelector('p').textContent = `${q[6] ? 'Also ' + q[6] + '. ' : ''}${metres(q[3])} high, ${km(picked.d)} to the ${WIND[Math.round(a / 45) % 8]} (${a}°)`;
 }
 $('close').onclick = () => { picked = null; showCard(); dirty = true; };
-$('go').onclick = () => openView(peaks[picked.id], { lat: view.lat, lon: view.lon, name: mode === 'camera' ? 'You' : view.peak[0] });
+$('go').onclick = () => openView(peaks[picked.id], { lat: view.lat, lon: view.lon, name: view.peak?.[0] ?? 'You' });
 
 // ---------- aligning ----------
 function setAlign(on) { aligning = on; document.body.classList.toggle('aligning', on); $('aligner').hidden = !on; dirty = true; }
@@ -424,8 +432,6 @@ function setFreeze(on) {
   if (on) video.pause(); else if (stream) { inStep = false; video.play().catch(() => { }); useLens(400); } dirty = true;
 }
 $('freeze').onclick = () => { if (pose.ready) setFreeze(!frozen); };
-$('zoom').onclick = () => { if (mode === 'view') scaleBy(look.base / look.ppr); else scaleBy(1 / zoom); };
-$('in').onclick = () => glide(1.6); $('out').onclick = () => glide(1 / 1.6);
 
 // ---------- search ----------
 const plain = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -469,4 +475,4 @@ setInterval(() => { if (mode === 'camera' && camView && !aligning && view === ca
 peaksReady.then(() => NATIVE?.ready?.(), () => { });     // tells the Android app that this version starts
 
 // for the tests
-window.mf = { get zoom() { return zoom; }, get lens() { return lens; }, follow, now, get inStep() { return inStep; }, get view() { return view; }, get look() { return look; }, get labels() { return labels; }, get peaks() { return peaks; }, get fov() { return fov; }, set fov(v) { fov = v; dirty = true; }, pose, openView, redraw() { dirty = true; }, project: (a, e) => { setProjection(); return proj(a, e); }, fromAngles };
+window.mf = { scaleBy, get zoom() { return zoom; }, get lens() { return lens; }, follow, now, get inStep() { return inStep; }, get view() { return view; }, get look() { return look; }, get labels() { return labels; }, get peaks() { return peaks; }, get fov() { return fov; }, set fov(v) { fov = v; dirty = true; }, pose, openView, redraw() { dirty = true; }, project: (a, e) => { setProjection(); return proj(a, e); }, fromAngles };

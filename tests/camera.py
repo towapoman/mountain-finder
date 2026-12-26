@@ -80,11 +80,19 @@ for n, (place, az, pitch, fov, dyaw, dpitch, unsure) in enumerate(CASES[int(a)] 
         one = page.evaluate(same)
         if one:
             page.evaluate(f'window.pid = {one[2]}')
-            for _ in range(3): page.click('#in'); page.wait_for_timeout(700)
-            two = page.evaluate(same); print('zoom', page.inner_text('#zoom'), 'peak on the picture before and after', [round(v, 4) for v in one[:2] + two[:2]])
+            page.mouse.move(195, 420); page.mouse.wheel(0, -700); page.wait_for_timeout(700)
+            two = page.evaluate(same); print('zoom', round(page.evaluate('mf.zoom'), 1), 'peak on the picture before and after', [round(v, 4) for v in one[:2] + two[:2]])
             bad += max(abs(one[0] - two[0]), abs(one[1] - two[1])) > .002
             page.screenshot(path=OUT / f'camera{az}_zoom.png')
-        page.click('#freeze'); assert page.inner_text('#freeze') == 'Freeze'
+        # diagram from here, a peak from there, and back to the camera
+        page.click('#swap'); page.wait_for_timeout(500); page.screenshot(path=OUT / f'camera{az}_diagram.png')
+        turned = page.evaluate('(() => { const f = mf.now().f; return (mf.look.az - Math.atan2(f[0], f[1])) * 180 / Math.PI % 360 })()')
+        assert page.evaluate('document.body.dataset.mode') == 'view' and min(abs(turned), 360 - abs(turned)) < .1, turned
+        name = page.evaluate('(() => { const l = mf.labels[0]; return [l.name, (l.box.l + l.box.r) / 2, l.box.t + 12] })()')
+        page.mouse.click(name[1], name[2]); page.click('#go'); page.wait_for_function('n => mf.view.peak?.[0] === n', arg=name[0], timeout=60000)
+        page.wait_for_timeout(300); page.screenshot(path=OUT / f'camera{az}_there.png'); assert page.inner_text('#swap') == 'Camera'
+        page.click('#swap'); page.wait_for_timeout(800); assert page.evaluate('document.body.dataset.mode') == 'camera' and 'in sight' in page.inner_text('#title')
+        assert page.inner_text('#freeze') == 'Freeze'
         got = page.evaluate('(() => { const f = mf.now().f; return [Math.atan2(f[0], f[1]) * 180 / Math.PI, Math.asin(f[2]) * 180 / Math.PI, mf.fov] })()')
         err = [round((got[0] - az + 180) % 360 - 180, 2), round(got[1] - pitch, 2), round(got[2] - fov, 2)]
         print(f'case {az}: {note!r}, left over: heading {err[0]}, tilt {err[1]}, field of view {err[2]} degrees; match {page.evaluate('mf.match')}; errors: {page.errors}')

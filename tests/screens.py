@@ -17,8 +17,6 @@ with app() as page:
     page.screenshot(path=OUT / 'second.png')
     page.click('#back'); page.wait_for_timeout(300); assert 'Ubi' in page.inner_text('#title')
     page.mouse.move(200, 500); page.mouse.wheel(0, -900); page.wait_for_timeout(300); page.screenshot(path=OUT / 'zoomed.png')
-    page.click('#zoom'); page.wait_for_timeout(100); assert page.inner_text('#zoom') == '1×'
-    page.click('#in'); page.wait_for_timeout(600); assert page.inner_text('#zoom') == '1.6×', page.inner_text('#zoom')
     page.click('#back'); page.wait_for_timeout(200); assert page.evaluate('document.body.dataset.mode') == 'home'
     page.set_viewport_size({'width': 844, 'height': 390}); page.wait_for_timeout(200); page.screenshot(path=OUT / 'home_wide.png')
     open_view(page, 'Peña Ubiña'); page.wait_for_timeout(500); page.screenshot(path=OUT / 'wide.png')
