@@ -7,7 +7,7 @@ Point your phone at the mountains of Asturias. The app draws their outline over 
 - **Android:** install `mountain-finder.apk` from the latest release. It works without signal.
 - **Browser:** serve this folder over https (or localhost) and open it. Camera and sensors need https.
 
-The compass of a phone is often 5 to 15 degrees off. Tap **Align**, then **Match for me**, or drag the line onto the mountains. The gyroscope keeps it there.
+The compass of a phone is often 5 to 15 degrees off. Tap **Align**, then **Match for me**, or drag the line onto the mountains. The picture stays frozen until you tap **Resume**; after that the gyroscope keeps the line in place.
 
 ## How it works
 
@@ -32,12 +32,13 @@ python tools/build_peaks.py CACHE
 python tests/accuracy.py CACHE        # skyline against a separate calculation
 python tests/camera.py OUT            # made-up camera picture, wrong compass
 python tests/matching.py OUT          # skyline matching from many starting points
+python tests/follow.py                # lines stay on the scene while the phone moves
 python tests/screens.py OUT           # walk through the screens
 ```
 
 To cover more of Spain, widen `BOXES` in `tools/build_terrain.py` and run both build scripts.
 
-GitHub Actions builds the APK on each push. The signing key is in the repository secrets `KEYSTORE_B64` and `KEYSTORE_PASS`.
+GitHub Actions builds the APK on each push, tries it on an emulated phone and makes a release. The app looks for a newer release when it starts, checks its signature, and uses it from the next start (`Updates.java`). Updates hold everything but the terrain and the Android shell, and need the releases to be public. The signing key is in the repository secrets `KEYSTORE_B64` and `KEYSTORE_PASS`.
 
 ## Data
 

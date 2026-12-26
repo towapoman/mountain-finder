@@ -72,9 +72,20 @@ for n, (place, az, pitch, fov, dyaw, dpitch, unsure) in enumerate(CASES[int(a)] 
         page.wait_for_function("document.querySelector('video').videoWidth > 0")
         page.screenshot(path=OUT / f'camera{az}_before.png')
         page.click('#align'); page.click('#auto'); page.wait_for_timeout(300)
-        note = page.inner_text('#toast'); page.click('#done'); page.wait_for_timeout(2600)
+        note = page.inner_text('#toast'); page.evaluate("document.body.classList.contains('aligning') && document.getElementById('done').click()"); assert page.inner_text('#freeze') == 'Resume'; page.wait_for_timeout(2600)
         page.screenshot(path=OUT / f'camera{az}_after.png')
-        got = page.evaluate('(() => { const f = mf.pose.current().f; return [Math.atan2(f[0], f[1]) * 180 / Math.PI, Math.asin(f[2]) * 180 / Math.PI, mf.fov] })()')
+        # zoom on the still picture: a peak stays on the same spot of the picture
+        spot = '(() => { const p = mf.view.peaks.find(p => { const q = mf.project(p.az, p.el); return q && q[0] > 120 && q[0] < 270; }); if (!p) return null; const q = mf.project(p.az, p.el), r = document.querySelector("video").getBoundingClientRect(); return [(q[0] - r.left) / r.width, (q[1] - r.top) / r.height, p.id]; })()'
+        same = spot.replace('find(p => {', 'find(p => { if (window.pid != null) return p.id === pid;')
+        one = page.evaluate(same)
+        if one:
+            page.evaluate(f'window.pid = {one[2]}')
+            for _ in range(3): page.click('#in'); page.wait_for_timeout(700)
+            two = page.evaluate(same); print('zoom', page.inner_text('#zoom'), 'peak on the picture before and after', [round(v, 4) for v in one[:2] + two[:2]])
+            bad += max(abs(one[0] - two[0]), abs(one[1] - two[1])) > .002
+            page.screenshot(path=OUT / f'camera{az}_zoom.png')
+        page.click('#freeze'); assert page.inner_text('#freeze') == 'Freeze'
+        got = page.evaluate('(() => { const f = mf.now().f; return [Math.atan2(f[0], f[1]) * 180 / Math.PI, Math.asin(f[2]) * 180 / Math.PI, mf.fov] })()')
         err = [round((got[0] - az + 180) % 360 - 180, 2), round(got[1] - pitch, 2), round(got[2] - fov, 2)]
         print(f'case {az}: {note!r}, left over: heading {err[0]}, tilt {err[1]}, field of view {err[2]} degrees; match {page.evaluate('mf.match')}; errors: {page.errors}')
         if unsure and 'No clear' in note: continue

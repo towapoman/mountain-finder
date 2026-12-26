@@ -1,6 +1,7 @@
 import { D2R, R2D, frame } from './geo.js';
 import { Pose, direction, project, fromAngles, heading, elevation, wrap } from './pose.js';
 import { autoAlign } from './align.js';
+import { Follow } from './follow.js';
 
 const $ = id => document.getElementById(id), TAU = 2 * Math.PI, COLS = 7200;
 const over = $('over'), land = $('land'), video = $('video');
@@ -10,9 +11,31 @@ let mode = 'home', view = null, peaks = [], picked = null, aligning = false, fro
 const NATIVE = window.Phone;                             // set inside the Android app
 const realFov = NATIVE?.fov() || 0, BASE = realFov > 40 && realFov < 100 ? realFov : 63;
 let zoom = 1, fov = store.get('fov') || BASE;             // degrees across the long side of the picture
-let look = { az: 0, el: 0, ppr: 700 };                  // panorama: centre and pixels per radian
+let look = { az: 0, el: 0, ppr: 700, base: 700 };                  // panorama: centre and pixels per radian
 let here = null, camView = null, history = [], labels = [], shown = new Map();
 const pose = new Pose(() => { dirty = true; });
+
+// ---------- picture and motion in step ----------
+const follow = new Follow(store.get('delay')), small = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+let inStep = false, fovByHand = false;
+pose.onMotion = (t, b) => follow.feel(t, b);
+function onFrame(now, meta) {
+  if (!stream) { inStep = false; return; }
+  video.requestVideoFrameCallback(onFrame);
+  if (mode !== 'camera' || !pose.ready || frozen) return;
+  const t = meta.captureTime ?? now;
+  // measure often at first, then once in a while
+  if (lens > 1.02 || lensBusy) follow.last = null;
+  else if (!follow.result || follow.count % 400 < 200) {
+    if (follow.see(t, video.videoWidth, video.videoHeight, (w, h) => { if (small.canvas.width !== w || small.canvas.height !== h) { small.canvas.width = w; small.canvas.height = h; } small.drawImage(video, 0, 0, w, h); return small.getImageData(0, 0, w, h).data; })) {
+      store.set('delay', follow.delay);
+      if (!fovByHand && !aligning) { fov = follow.result.fov; store.set('fov', fov); }
+    }
+  } else follow.count++;
+  // draw where the phone pointed when this very picture was taken
+  const b = follow.at(t - (follow.delay ?? (meta.captureTime ? 10 : 70)));
+  if (b) { pose.smooth = b; inStep = true; dirty = true; }
+}
 
 // ---------- worker ----------
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -61,7 +84,8 @@ async function startVideo() {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
     if (mode !== 'camera') return stopCamera();
-    video.srcObject = stream; await video.play().catch(() => { });
+    lens = 1; showZoom(); useLens(600); video.srcObject = stream; await video.play().catch(() => { });
+    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(onFrame);
   } catch { toast('The camera is blocked. Allow it in your browser settings and open it again.', 0); }
 }
 function stopCamera() {
@@ -116,7 +140,7 @@ async function openView(p, from) {
     // face the place we came from, else the highest skyline
     look.az = back ? back[0] : [...v.peaks].sort((a, b) => rank(b) - rank(a))[0]?.az || 0;
     v.from = back && { az: back[0], d: back[1], name: from.name };
-    look.ppr = W / (Math.min(75, 60 * Math.max(1, W / H)) * D2R); look.el = -3 * D2R; limitLook();
+    look.ppr = W / (Math.min(75, 60 * Math.max(1, W / H)) * D2R); look.el = -3 * D2R; look.base = look.ppr; limitLook(); showZoom();
     dirty = true;
   } catch (e) { setTitle(old.title, old.sub); toast(explain(e)); }
   $('go').disabled = false;
@@ -143,7 +167,7 @@ addEventListener('resize', resize); resize();
 let proj;     // (az, el) -> [x, y] on screen, or null
 function setProjection() {
   if (mode === 'camera') {
-    const b = frozen?.basis || pose.current(), F = focal();
+    const b = now(), F = focal();
     proj = (az, el) => { const p = project(b, direction(az, el)); return p[2] > 0.1 ? [W / 2 + p[0] * F, H / 2 - p[1] * F] : null; };
     proj.mid = heading(b); proj.half = Math.min(Math.PI, Math.atan(Math.hypot(W, H) / 2 / F) / Math.max(0.3, Math.cos(elevation(b)))) + 0.05; proj.F = F;
   } else {
@@ -210,26 +234,29 @@ function drawLines(c) {
 const rank = p => { const q = peaks[p.id]; return Math.log2(1 + q[4]) + q[5] * 1.6 + (p.sky ? 1.6 : 0) - 1.1 * Math.log2(1 + p.d / 9000) + Math.min(2, Math.max(0, p.el * 25)); };
 
 function drawLabels(c) {
-  const list = [], top = 74, cam = mode === 'camera', big = 14, small = 12;
+  const list = [], top = 4, cam = mode === 'camera', big = 14, small = 12;
   for (const p of view.peaks) {
     if (Math.abs(wrap(p.az - proj.mid)) > proj.half) continue;
-    const q = proj(p.az, p.el); if (!q || q[0] < 4 || q[0] > W - 4 || q[1] < top + 30 || q[1] > H - 60) continue;
+    const q = proj(p.az, p.el); if (!q || q[0] < 4 || q[0] > W - 4 || q[1] < 0 || q[1] > H - 30) continue;
     list.push({ p, x: q[0], y: q[1], s: rank(p) + (shown.has(p.id) ? .6 : 0) + (picked?.id === p.id ? 100 : 0) });
   }
   list.sort((a, b) => b.s - a.s);
   // fewer small names when zoomed out: the closer you zoom, the lower the bar
   const bar = 0.6 - 1.5 * Math.log2(Math.max(.5, proj.F / 700));
   labels = []; const now = new Map(), max = Math.ceil(W / 42), hit = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+  const taken = [...document.querySelectorAll('#bar > *, #tools button, #zoomer, #toast')].map(e => e.getBoundingClientRect()).filter(r => r.width).map(r => ({ l: r.left - 4, r: r.right + 4, t: r.top - 4, b: r.bottom + 4 }));
+  if (mode === 'view') taken.push({ l: 0, r: W, t: H - (view.from ? 64 : 26), b: H });
   for (const o of list) {
     if (labels.length >= max || (labels.length > 2 && o.s < bar)) break;
     const q = peaks[o.p.id]; c.font = `600 ${big}px system-ui, sans-serif`;
     const info = `${metres(q[3])} · ${km(o.p.d)}`, w1 = c.measureText(q[0]).width; c.font = `500 ${small}px system-ui, sans-serif`;
     const w = Math.max(w1, c.measureText(info).width) + 12, h = 35, l = Math.max(4, Math.min(W - w - 4, o.x - w / 2));
     if (labels.some(m => Math.abs(m.x - o.x) < 7 && Math.abs(m.y - o.y) < 60)) continue;
-    const rows = [...Array(9).keys()], was = shown.get(o.p.id); if (was != null) rows.unshift(was);
+    const rows = [...Array(9).keys(), -1, -2, -3, -4], was = shown.get(o.p.id); if (was != null) rows.unshift(was);
     for (const row of rows) {
-      const b = o.y - 20 - row * 20, box = { l, r: l + w, t: b - h, b }; if (box.t < top) continue;
-      const stem = { l: o.x - 2, r: o.x + 2, t: b, b: o.y - 3 };
+      const b = row < 0 ? o.y + 20 + h - (row + 1) * 20 : o.y - 20 - row * 20, box = { l, r: l + w, t: b - h, b }; if (box.t < top || box.b > H - 4) continue;
+      const stem = row < 0 ? { l: o.x - 2, r: o.x + 2, t: o.y + 3, b: box.t } : { l: o.x - 2, r: o.x + 2, t: b, b: o.y - 3 };
+      if (taken.some(m => hit(box, m) || (o.y > m.t && o.y < m.b && o.x > m.l && o.x < m.r))) continue;
       if (labels.some(m => hit(box, m.box) || hit(stem, m.box) || hit(box, m.stem))) continue;
       labels.push({ ...o, box, stem, name: q[0], info }); now.set(o.p.id, row); break;
     }
@@ -238,7 +265,7 @@ function drawLabels(c) {
   c.textAlign = 'center'; c.textBaseline = 'alphabetic';
   for (const m of labels) {
     const on = picked?.id === m.p.id, mx = (m.box.l + m.box.r) / 2;
-    c.beginPath(); c.moveTo(m.x, m.box.b); c.lineTo(m.x, m.y - 3);
+    c.beginPath(); c.moveTo(m.x, m.stem.t); c.lineTo(m.x, m.stem.b);
     if (cam) { c.strokeStyle = 'rgba(10,20,26,.6)'; c.lineWidth = 3.5; c.stroke(); }
     c.strokeStyle = cam ? '#fff' : '#16242b'; c.lineWidth = 1.3; c.stroke();
     c.beginPath(); c.arc(m.x, m.y, 3, 0, 7); c.fillStyle = on ? '#ff7a3d' : cam ? '#fff' : '#16242b'; c.fill();
@@ -264,7 +291,7 @@ function drawCompass(c) {
 
 function draw() {
   requestAnimationFrame(draw);
-  if (mode === 'camera' && pose.step()) dirty = true;
+  if (mode === 'camera' && !inStep && !frozen && pose.step()) dirty = true;
   if (!dirty || mode === 'home') return;
   dirty = false;
   const c = over.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
@@ -302,12 +329,36 @@ over.addEventListener('wheel', e => { e.preventDefault(); scaleBy(Math.exp(-e.de
 
 function limitLook() { look.ppr = Math.max(W / (150 * D2R), Math.min(W / (2 * D2R), look.ppr)); const m = 55 * D2R; look.el = Math.max(-m, Math.min(m, look.el)); }
 function scaleBy(k) {
-  if (mode === 'view') { look.ppr *= k; limitLook(); }
-  else if (aligning) fov = Math.max(35, Math.min(100, 2 * R2D * Math.atan(Math.tan(fov * D2R / 2) / k)));
-  else { zoom = Math.max(1, Math.min(12, zoom * k)); showZoom(); }
+  if (mode === 'view') { look.ppr *= k; limitLook(); showZoom(); }
+  else if (aligning) { fovByHand = true; fov = Math.max(35, Math.min(100, 2 * R2D * Math.atan(Math.tan(fov * D2R / 2) / k))); }
+  else { zoom = Math.max(frozen ? lens : 1, Math.min(MAXZOOM, zoom * k)); showZoom(); useLens(); }
   dirty = true;
 }
-function showZoom() { $('zoom').textContent = (zoom < 9.95 ? zoom.toFixed(1).replace('.0', '') : Math.round(zoom)) + '×'; $('zoom').hidden = mode !== 'camera' || zoom < 1.05; video.style.transform = `scale(${zoom})`; }
+function showZoom() {
+  const z = mode === 'view' ? look.ppr / look.base : zoom;
+  $('zoom').textContent = (z < 9.95 ? z.toFixed(1).replace('.0', '') : Math.round(z)) + '×';
+  video.style.transform = `scale(${zoom / lens})`;
+}
+/* The camera's own zoom gives a sharper picture than enlarging it. lens = how much of the zoom the
+   camera does; the rest is done by enlarging. The lines use the whole zoom, so they always fit. */
+const MAXZOOM = 20; let lens = 1, lensT, lensBusy = false;
+function lensRange() { const t = stream?.getVideoTracks()[0], c = t?.getCapabilities?.().zoom; if (!c || !(c.max > c.min)) return null; t.start1 ??= t.getSettings().zoom || 1; return { t, base: t.start1, max: c.max / t.start1 }; }
+function useLens(delay = 250) { clearTimeout(lensT); lensT = setTimeout(setLens, delay); }
+async function setLens() {
+  const r = lensRange(); if (!r || frozen || lensBusy || mode !== 'camera') return;
+  const want = Math.max(1, Math.min(zoom, r.max)); if (Math.abs(want / lens - 1) < .02) return;
+  lensBusy = true;
+  try {
+    await r.t.applyConstraints({ advanced: [{ zoom: want * r.base }] });
+    await nextFrames(3);                                    // pictures already on their way still have the old zoom
+    lens = (r.t.getSettings().zoom || r.base) / r.base; follow.pairs = []; follow.last = null; showZoom(); dirty = true;
+  } catch { }
+  lensBusy = false;
+  if (Math.abs(Math.max(1, Math.min(zoom, r.max)) / lens - 1) >= .02 && want !== lastWant) { lastWant = want; useLens(50); }
+}
+let lastWant = 0;
+const nextFrames = n => new Promise(done => { const go = () => n-- > 0 && stream && video.requestVideoFrameCallback ? video.requestVideoFrameCallback(go) : done(); setTimeout(done, 600); go(); });
+function glide(k) { const steps = 8; let i = 0; (function go() { if (i++ < steps) { scaleBy(k ** (1 / steps)); requestAnimationFrame(go); } })(); }
 
 function tap(x, y) {
   if (!view || !proj || aligning) return;
@@ -320,7 +371,7 @@ function tap(x, y) {
 function onLand(x, y) {
   let az, el;
   if (mode === 'view') { az = look.az + (x - W / 2) / look.ppr; el = look.el - (y - H / 2) / look.ppr; }
-  else { const b = frozen?.basis || pose.current(), F = focal(), a = (x - W / 2) / F, u = -(y - H / 2) / F, d = b.f.map((v, i) => v + b.r[i] * a + b.u[i] * u); az = Math.atan2(d[0], d[1]); el = Math.asin(d[2] / Math.hypot(...d)); }
+  else { const b = now(), F = focal(), a = (x - W / 2) / F, u = -(y - H / 2) / F, d = b.f.map((v, i) => v + b.r[i] * a + b.u[i] * u); az = Math.atan2(d[0], d[1]); el = Math.asin(d[2] / Math.hypot(...d)); }
   const c = ((Math.round(az / TAU * COLS) % COLS) + COLS) % COLS; let i = view.start[c]; const end = view.start[c + 1];
   if (end === i) return null;
   while (i < end - 1 && view.el[i] < el) i++;
@@ -336,41 +387,45 @@ function showCard() {
   document.body.classList.toggle('picked', !!picked); $('card').hidden = !picked; showZoom(); if (!picked) return;
   const q = peaks[picked.id], a = Math.round(picked.az * R2D) % 360;
   $('card').querySelector('h2').textContent = q[0];
-  $('card').querySelector('p').textContent = `${metres(q[3])} high, ${km(picked.d)} to the ${WIND[Math.round(a / 45) % 8]} (${a}°)`;
+  $('card').querySelector('p').textContent = `${q[6] ? 'Also ' + q[6] + '. ' : ''}${metres(q[3])} high, ${km(picked.d)} to the ${WIND[Math.round(a / 45) % 8]} (${a}°)`;
 }
 $('close').onclick = () => { picked = null; showCard(); dirty = true; };
 $('go').onclick = () => openView(peaks[picked.id], { lat: view.lat, lon: view.lon, name: mode === 'camera' ? 'You' : view.peak[0] });
 
 // ---------- aligning ----------
 function setAlign(on) { aligning = on; document.body.classList.toggle('aligning', on); $('aligner').hidden = !on; dirty = true; }
+const now = () => frozen ? pose.current(pose.user, frozen.seen) : pose.current();      // camera axes of the picture on screen
 function nudge(dx, dy) {
-  const F = focal(), b = pose.current({ yaw: 0, pitch: 0, roll: 0 }); pose.locked = true;
-  pose.user.yaw -= dx / F / Math.max(.3, Math.cos(elevation(b))); pose.user.pitch += dy / F;
-  if (frozen) frozen.basis = pose.current();
+  const F = focal(); pose.locked = true;
+  pose.user.yaw -= dx / F / Math.max(.3, Math.cos(elevation(now()))); pose.user.pitch += dy / F;
 }
-$('align').onclick = () => {
-  if (!view || !pose.ready) return toast('Wait until the mountains are drawn.');
-  zoom = 1; picked = null; showCard(); setFreeze(false); setAlign(true);
+// Aligning happens on a still picture, which stays until Resume
+$('align').onclick = async () => {
+  if (!view || !pose.ready || !video.videoWidth) return toast('Wait until the mountains are drawn.');
+  picked = null; showCard();
+  if (!frozen) { zoom = 1; await setLens(); setFreeze(true); }
+  zoom = lens; showZoom(); setAlign(true);
 };
-$('done').onclick = () => { setAlign(false); store.set('fov', fov); cameraTitle(); };
-$('reset').onclick = () => { pose.user = { yaw: 0, pitch: 0, roll: 0 }; pose.locked = false; pose.offset = null; fov = BASE; dirty = true; };
+const aligned = text => { setAlign(false); store.set('fov', fov); cameraTitle(); toast(text, 4000); };
+$('done').onclick = () => aligned('Frozen. Tap Resume to go live.');
+$('reset').onclick = () => { pose.user = { yaw: 0, pitch: 0, roll: 0 }; pose.locked = false; pose.offset = null; fovByHand = false; fov = follow.result?.fov || BASE; setAlign(false); setFreeze(false); };
 $('auto').onclick = () => {
-  if (!video.videoWidth) return toast('The camera picture is not ready.');
   const { vw, vh } = cover(), k = 240 / Math.max(vw, vh), w = Math.round(vw * k), h = Math.round(vh * k);
   const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(video, 0, 0, w, h);
-  const user = { ...pose.user }, b = pose.current();
-  const r = autoAlign(g.getImageData(0, 0, w, h).data, w, h, view.top, b, 120 / Math.tan(fov * D2R / 2));
+  const user = { ...pose.user };
+  const r = autoAlign(g.getImageData(0, 0, w, h).data, w, h, view.top, now(), 120 / Math.tan(fov * D2R / 2) * lens);
   mf.match = r;
-  if (!r.ok) return toast('No clear match. Aim at an open skyline, or drag the line yourself.');
+  if (!r.ok) return toast('No clear match here. Drag the line onto the mountains yourself.');
   pose.locked = true; pose.user = { yaw: user.yaw + r.yaw, pitch: user.pitch + r.pitch, roll: user.roll + r.roll };
-  fov = 2 * R2D * Math.atan(Math.tan(fov * D2R / 2) / r.scale); dirty = true; toast('Matched to the skyline.', 2500);
+  fov = 2 * R2D * Math.atan(Math.tan(fov * D2R / 2) / r.scale); fovByHand = true; aligned('Matched and frozen. Tap Resume to go live.');
 };
 function setFreeze(on) {
-  frozen = on ? { basis: pose.current() } : null; $('freeze').setAttribute('aria-pressed', on); $('freeze').textContent = on ? 'Resume' : 'Freeze';
-  if (on) video.pause(); else if (stream) video.play().catch(() => { }); dirty = true;
+  frozen = on ? { seen: pose.smooth } : null; $('freeze').setAttribute('aria-pressed', on); $('freeze').textContent = on ? 'Resume' : 'Freeze';
+  if (on) video.pause(); else if (stream) { inStep = false; video.play().catch(() => { }); useLens(400); } dirty = true;
 }
 $('freeze').onclick = () => { if (pose.ready) setFreeze(!frozen); };
-$('zoom').onclick = () => { zoom = 1; showZoom(); dirty = true; };
+$('zoom').onclick = () => { if (mode === 'view') scaleBy(look.base / look.ppr); else scaleBy(1 / zoom); };
+$('in').onclick = () => glide(1.6); $('out').onclick = () => glide(1 / 1.6);
 
 // ---------- search ----------
 const plain = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -378,7 +433,7 @@ let names;
 function openSearch() { $('search').showModal(); $('q').value = ''; list(); }
 function list() {
   const q = plain($('q').value.trim()), words = q.split(/\s+/);
-  names ??= peaks.length ? peaks.map(p => plain(p[0])) : null; if (!names) return;
+  names ??= peaks.length ? peaks.map(p => plain(p[0] + ' ' + (p[6] || ''))) : null; if (!names) return;
   const asturias = p => p[2] > -7.25 && p[2] < -4.45 && p[1] > 42.85 && p[1] < 43.7, covered = p => p[2] > -8.2 && p[2] < -3.4 && p[1] > 42.2 && p[1] < 43.8;
   const found = []; peaks.forEach((p, i) => { if (covered(p) && (q ? words.every(w => names[i].includes(w)) : asturias(p))) found.push([p, (q && names[i].startsWith(q) ? 100 : 0) + (asturias(p) ? 5 : 0) + p[5] * 4 + Math.log2(1 + p[4]) + p[3] / 700]); });
   found.sort((a, b) => b[1] - a[1]);
@@ -405,11 +460,13 @@ $('offline').onclick = async e => {
     b.textContent = 'Saved. Works without signal.';
   } catch { b.textContent = 'Not finished. Tap to continue.'; b.disabled = false; }
 };
-window.mfBack = () => { if ($('search').open) $('search').close(); else if (aligning) setAlign(false); else if (mode === 'home') return false; else goBack(); return true; };
+window.mfBack = () => { if ($('search').open) $('search').close(); else if (aligning) setAlign(false); else if (frozen && mode === 'camera' && !picked) setFreeze(false); else if (mode === 'home') return false; else goBack(); return true; };
 if (NATIVE) $('offline').hidden = true;      // everything is already on the phone
 else if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { if (mode === 'camera') { stream?.getTracks().forEach(t => t.stop()); stream = null; } } else if (mode === 'camera') { setFreeze(false); startVideo(); } });
 setInterval(() => { if (mode === 'camera' && camView && !aligning && view === camView) cameraTitle(); }, 2000);
 
+peaksReady.then(() => NATIVE?.ready?.(), () => { });     // tells the Android app that this version starts
+
 // for the tests
-window.mf = { get view() { return view; }, get look() { return look; }, get labels() { return labels; }, get peaks() { return peaks; }, get fov() { return fov; }, set fov(v) { fov = v; dirty = true; }, pose, openView, redraw() { dirty = true; }, project: (a, e) => { setProjection(); return proj(a, e); }, fromAngles };
+window.mf = { get zoom() { return zoom; }, get lens() { return lens; }, follow, now, get inStep() { return inStep; }, get view() { return view; }, get look() { return look; }, get labels() { return labels; }, get peaks() { return peaks; }, get fov() { return fov; }, set fov(v) { fov = v; dirty = true; }, pose, openView, redraw() { dirty = true; }, project: (a, e) => { setProjection(); return proj(a, e); }, fromAngles };

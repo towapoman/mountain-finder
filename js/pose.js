@@ -48,11 +48,17 @@ export const project = (b, d) => { const z = dot(d, b.f); return [dot(d, b.r) / 
 export const declination = (lat, lon, date = new Date()) =>
   -0.4 + 0.17 * (date.getFullYear() + date.getMonth() / 12 - 2026) + 0.22 * (lon + 5.8);
 
+// Camera axes between two readings, k from 0 to 1
+export function blend(a, b, k) {
+  const mix = (p, q) => p.map((v, i) => v + (q[i] - v) * k), f = norm(mix(a.f, b.f)), r0 = mix(a.r, b.r), o = dot(r0, f), r = norm(r0.map((v, i) => v - f[i] * o));
+  return { f, r, u: cross(r, f) };
+}
+
 /* The gyroscope angles are smooth but start at a random heading. The compass knows north but is
    jumpy. So: follow the gyroscope, and learn its heading error slowly from the compass. */
 export class Pose {
   constructor(onChange) {
-    this.raw = null; this.smooth = null; this.offset = null; this.locked = false; this.samples = 0; this.stray = 0;
+    this.raw = null; this.smooth = null; this.offset = null; this.locked = false; this.samples = 0; this.stray = 0; this.speed = 0;
     this.user = { yaw: 0, pitch: 0, roll: 0 }; this.place = [43.3, -5.8]; this.onChange = onChange; this.accuracy = null;
     this.relative = null;
   }
@@ -71,7 +77,9 @@ export class Pose {
   motion(e) {
     if (e.alpha == null || e.beta == null) return;
     const b = basis(e.alpha, e.beta, e.gamma, this.screen());
-    this.raw = b; this.relative = [e.alpha, e.beta, e.gamma]; this.last = performance.now();
+    const was = this.last; this.last = performance.now();
+    if (this.raw) { const turn = Math.hypot(b.f[0] - this.raw.f[0], b.f[1] - this.raw.f[1], b.f[2] - this.raw.f[2]) / Math.max(4, this.last - was) * 1000; this.speed = this.speed * .8 + turn * .2; }
+    this.raw = b; this.relative = [e.alpha, e.beta, e.gamma]; this.onMotion?.(e.timeStamp || this.last, b);
     if (e.webkitCompassHeading != null && e.webkitCompassAccuracy >= 0) {
       this.accuracy = e.webkitCompassAccuracy;
       // iPhone: heading of the top edge of the phone. It equals the camera's while the phone leans back.
@@ -94,29 +102,27 @@ export class Pose {
     this.learn(Math.atan2(a[k][0], a[k][1]) - Math.atan2(g[k][0], g[k][1]));
   }
   learn(yaw, weak) {
-    if (this.locked) return;
+    if (this.locked || (this.samples > 10 && this.speed > .15)) return;    // the compass lags while turning
     if (this.offset == null || this.weak) { this.offset = yaw; this.samples = weak ? 0 : 1; this.weak = weak; return; }
     const off = wrap(yaw - this.offset);
     // far from what was learnt: a stray reading, unless it keeps coming
     if (Math.abs(off) > 0.6) { if (++this.stray > 8) { this.offset = yaw; this.samples = 1; this.stray = 0; } return; }
     this.stray = 0; this.samples++;
-    this.offset += off * Math.max(0.01, 1 / Math.min(this.samples, 100));
+    this.offset += off * Math.max(0.001, 1 / this.samples);      // settles in seconds, then hardly moves
   }
   update() { if (!this.smooth) this.smooth = this.raw; this.onChange?.(); }
-  // Once per drawn frame: glide towards the newest reading, faster when the phone really turns.
+  // Once per drawn frame, when there is no picture timing: glide towards the newest reading, faster when the phone really turns.
   // Returns true while still moving.
   step() {
     const b = this.raw, s = this.smooth;
     if (!b || b === s) return false;
     const move = Math.hypot(b.f[0] - s.f[0], b.f[1] - s.f[1], b.f[2] - s.f[2]) + Math.hypot(b.r[0] - s.r[0], b.r[1] - s.r[1], b.r[2] - s.r[2]);
     if (move < 1e-5) { this.smooth = b; return true; }
-    const k = Math.min(1, 0.15 + move * 25), mix = (p, q) => p.map((v, i) => v + (q[i] - v) * k);
-    const f = norm(mix(s.f, b.f)), r0 = mix(s.r, b.r), o = dot(r0, f), r = norm(r0.map((v, i) => v - f[i] * o));
-    this.smooth = { f, r, u: cross(r, f) };
+    this.smooth = blend(s, b, Math.min(1, 0.15 + move * 25));
     return true;
   }
   get ready() { return !!this.smooth; }
-  current(user = this.user) {
-    return adjust(this.smooth, (this.offset || 0) + declination(...this.place) * D2R + user.yaw, user.pitch, user.roll);
+  current(user = this.user, seen = this.smooth) {
+    return adjust(seen, (this.offset || 0) + declination(...this.place) * D2R + user.yaw, user.pitch, user.roll);
   }
 }

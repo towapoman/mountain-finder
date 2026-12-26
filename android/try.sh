@@ -9,7 +9,13 @@ adb shell settings put global hide_error_dialogs 1      # a slow launcher must n
 adb shell settings put secure location_mode 3
 adb emu geo fix -5.8705 43.3845
 adb shell am start -W -n $P/.MainActivity
-sleep 8; adb exec-out screencap -p > out/shots/1-home.png
+sleep 8; mkdir -p out/shots; adb exec-out screencap -p > out/shots/1-home.png
 pip install -q websocket-client
-adb forward tcp:9222 localabstract:webview_devtools_remote_$(adb shell pidof $P | tr -d '\r')
-python3 try.py
+connect() { sleep "$1"; adb forward --remove-all; adb forward tcp:9222 localabstract:webview_devtools_remote_$(adb shell pidof $P | tr -d '\r'); }
+restart() { adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity > /dev/null; sleep 7; }
+offer() { adb push -q out/offer/update.zip out/offer/update.sig /data/local/tmp/; for x in zip sig; do adb shell "run-as $P sh -c 'cat > files/incoming.$x' < /data/local/tmp/update.$x"; done; }
+connect 0; python3 try.py walk
+V=$2
+echo "== a good update"; bash update.sh $((V + 1)) "$PWD/out/offer"; offer; restart; restart; connect 0; python3 try.py version $((V + 1))
+echo "== an update with a wrong signature"; bash update.sh $((V + 2)) "$PWD/out/offer"; echo x >> out/offer/update.zip; offer; restart; restart; connect 0; python3 try.py version $((V + 1))
+echo "== an update that does not start"; BREAK=1 bash update.sh $((V + 3)) "$PWD/out/offer"; offer; restart; restart; restart; restart; connect 0; python3 try.py version "$V"

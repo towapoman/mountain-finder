@@ -2,7 +2,7 @@ name: Android app
 on:
   push: { branches: [main], paths: ['android/**', 'js/**', 'data/**', 'index.html', 'style.css', '.github/workflows/apk.yml'] }
   workflow_dispatch:
-permissions: { contents: read }
+permissions: { contents: write }
 jobs:
   apk:
     runs-on: ubuntu-24.04
@@ -18,6 +18,8 @@ jobs:
           export KEYSTORE=$RUNNER_TEMP/key.jks
           DEBUG=1 bash android/build.sh ${{ github.run_number }} && cp android/out/mountain-finder.apk "$RUNNER_TEMP/test.apk"
           bash android/build.sh ${{ github.run_number }}
+          bash android/update.sh ${{ github.run_number }} android/out/release && cp android/out/mountain-finder.apk android/out/release/
+          echo "KEYSTORE=$KEYSTORE" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with: { name: mountain-finder-apk, path: android/out/mountain-finder.apk, compression-level: 0 }
       - name: Free disk space for the emulated phone (this machine is thrown away afterwards)
@@ -26,6 +28,7 @@ jobs:
         run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Try it on an emulated phone
         uses: reactivecircus/android-emulator-runner@v2
+        env: { KEYSTORE_PASS: '${{ secrets.KEYSTORE_PASS }}' }
         with:
           api-level: 34
           target: google_apis
@@ -34,7 +37,10 @@ jobs:
           cores: 4
           emulator-boot-timeout: 240
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
-          script: bash android/try.sh "$RUNNER_TEMP/test.apk"
+          script: bash android/try.sh "$RUNNER_TEMP/test.apk" ${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screenshots, path: android/out/shots }
+      - name: Release (phones with the app fetch the update from here)
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release create v1.${{ github.run_number }} android/out/release/* --target ${{ github.sha }} --title "Mountain Finder 1.${{ github.run_number }}" --notes "To install, open mountain-finder.apk on your phone. The other files are for updates over the air."

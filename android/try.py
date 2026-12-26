@@ -1,5 +1,5 @@
 """Drives the app inside the emulator through the WebView's debug port."""
-import itertools, json, subprocess, time, urllib.request
+import itertools, json, subprocess, sys, time, urllib.request
 import websocket
 tab = [t for t in json.load(urllib.request.urlopen('http://localhost:9222/json')) if t['type'] == 'page'][0]
 ws = websocket.create_connection(tab['webSocketDebuggerUrl'], suppress_origin=True, timeout=60); ids = itertools.count(1)
@@ -24,11 +24,15 @@ def wait(code, seconds):
 def shot(name): open(f'out/shots/{name}.png', 'wb').write(subprocess.check_output(['adb', 'exec-out', 'screencap', '-p']))
 
 
+if sys.argv[1] == 'version':
+    ok = wait('!!window.mf && mf.peaks.length > 0', 20); got = js('Phone.version()')
+    print('starts', ok, 'version', got, 'expected', sys.argv[2]); assert ok and got == int(sys.argv[2]); sys.exit()
 print('browser', js('navigator.userAgent'), '| camera field of view', js('Phone.fov()'))
 js("document.getElementById('camera').click()")
 checks = {'mountains worked out from GPS': wait('!!mf.view', 150), 'motion sensor': wait('mf.pose.ready', 20), 'camera picture': wait("document.querySelector('video').videoWidth > 0", 20)}
-time.sleep(3); shot('2-camera'); checks['no stale message'] = 'No location' not in js("document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent")
-print('title', js("document.getElementById('title').textContent + ' / ' + document.getElementById('sub').textContent"), '| message', js("document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent"), '| compass known', js('mf.pose.offset !== null'))
+checks['lines drawn per picture'] = wait('mf.inStep', 10); time.sleep(3); shot('2-camera'); checks['no stale message'] = 'No location' not in js("document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent")
+print('title', js("document.getElementById('title').textContent + ' / ' + document.getElementById('sub').textContent"), '| message', js("document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent"), '| zoom range', js("JSON.stringify(document.querySelector('video').srcObject.getVideoTracks()[0].getCapabilities().zoom || null)"), '| compass known', js('mf.pose.offset !== null'))
+js("document.getElementById('in').click()"); time.sleep(3); shot('2-zoomed'); print('zoom', js('mf.zoom'), 'by the camera', js('mf.lens')); checks['zoom'] = js('mf.zoom') > 1.5
 js("mf.openView(mf.peaks.find(p => p[0] === 'Peña Ubiña'))"); checks['view from a peak'] = wait("mf.view?.peak?.[0] === 'Peña Ubiña'", 150)
 time.sleep(3); shot('3-view')
 subprocess.run('adb shell input keyevent 4', shell=True); checks['back button'] = wait("document.body.dataset.mode === 'camera'", 12)

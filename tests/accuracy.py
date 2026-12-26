@@ -63,7 +63,7 @@ def skyline(lat, lon, h0, cols):
     return np.degrees(top), np.array(far)
 
 
-names = sys.argv[2:] or ['Paisano', 'Peña Ubiña', 'Pico Pienzu']
+names = sys.argv[2:] or ['Monte Naranco', 'Peña Ubiña', 'Pico Pienzu']
 cols = np.arange(0, 7200, 10); worst = 0
 with app() as page:
     for n in names:

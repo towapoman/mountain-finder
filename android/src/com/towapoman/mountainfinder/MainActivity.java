@@ -24,18 +24,20 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Shows the web app from the files inside the APK. Nothing is loaded from the internet. */
+/** Shows the web app from the files inside the APK, or from a newer signed update (see Updates). */
 public class MainActivity extends Activity {
     // Google reserves this name for apps that serve their own files; https makes camera and sensors work.
     private static final String HOST = "appassets.androidplatform.net";
     private static final String[] NEEDS = {Manifest.permission.CAMERA, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION};
     private final List<Runnable> waiting = new ArrayList<>();
     private WebView web;
+    private Updates updates;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0);
+        updates = new Updates(this);
         web = new WebView(this);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -45,6 +47,8 @@ public class MainActivity extends Activity {
         s.setTextZoom(100);
         web.addJavascriptInterface(new Object() {
             @JavascriptInterface public double fov() { return cameraFov(); }
+            @JavascriptInterface public void ready() { updates.works(); }
+            @JavascriptInterface public int version() { return updates.version(); }
         }, "Phone");
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return serve(r.getUrl()); }
@@ -67,6 +71,7 @@ public class MainActivity extends Activity {
         });
         setContentView(web);
         web.loadUrl("https://" + HOST + "/index.html");
+        updates.check();
     }
 
     private boolean has(String p) { return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED; }
@@ -92,7 +97,7 @@ public class MainActivity extends Activity {
             : path.endsWith(".json") || path.endsWith(".webmanifest") ? "application/json" : path.endsWith(".svg") ? "image/svg+xml"
             : path.endsWith(".png") ? "image/png" : "application/octet-stream";
         try {
-            return new WebResourceResponse(type, type.startsWith("text") || type.endsWith("json") ? "utf-8" : null, getAssets().open("www/" + path));
+            return new WebResourceResponse(type, type.startsWith("text") || type.endsWith("json") ? "utf-8" : null, updates.open(path));
         } catch (IOException e) {
             return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null, new ByteArrayInputStream(new byte[0]));
         }

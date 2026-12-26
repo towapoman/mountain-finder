@@ -2,7 +2,7 @@
 
 Usage: python tools/build_peaks.py CACHE_DIR     (after build_terrain.py)
 
-Each peak: [name, lat, lon, height, isolation km, 1 if well known]. The position is moved to the
+Each peak: [name, lat, lon, height, isolation km, 1 if well known, other names]. The position is moved to the
 highest cell nearby; isolation is the distance to the nearest higher ground.
 """
 import json, re, sys, urllib.parse, urllib.request
@@ -10,9 +10,12 @@ from pathlib import Path
 import numpy as np
 import terrain
 
-cache = Path(sys.argv[1]) / 'peaks_osm.json'
+# summits that everybody calls by another name than the map does: (map name, lat, lon) -> name
+COMMON = {('Paisano', 43.385, -5.864): 'Monte Naranco'}
+
+cache = Path(sys.argv[1]) / 'peaks_osm2.json'
 if not cache.exists():
-    q = '[out:json][timeout:80];node[natural~"^(peak|volcano)$"][name](40.0,-9.6,44,0.8);out;'
+    q = '[out:json][timeout:80];node[natural~"^(peak|volcano|hill)$"][name](40.0,-9.6,44,0.8);out;'
     req = urllib.request.Request('https://overpass-api.de/api/interpreter', urllib.parse.urlencode({'data': q}).encode(),
                                  {'User-Agent': 'mountain-finder-build/1.0'})
     cache.write_bytes(urllib.request.urlopen(req, timeout=100).read())
@@ -75,7 +78,12 @@ for p in nodes:
     if iso is None: iso = 500
     known = int('wikipedia' in t or 'wikidata' in t)
     if L == 3 and iso < 2 and not known: continue      # far away: only the ones that stand out
-    out.append([re.sub(r'\s+', ' ', t['name']).strip(), round(lat, 5), round(lon, 5), round(ele), round(iso, 1), known])
+    name = re.sub(r'\s+', ' ', t['name']).strip()
+    others = [x.strip() for k in ('alt_name', 'name:es', 'name:ast') for x in t.get(k, '').split(';')]
+    for (n, la0, lo0), common in COMMON.items():
+        if n == name and abs(la0 - lat) < .01 and abs(lo0 - lon) < .01: name, others, known = common, [name] + others, 1
+    others = ', '.join(x for x in dict.fromkeys(others) if x and x != name)
+    out.append([name, round(lat, 5), round(lon, 5), round(ele), round(iso, 1), known] + ([others] if others else []))
 # the grid shaves sharp tops, so also compare surveyed heights; of two equal names on one top the known one wins
 la, lo, hh, kn = (np.array([p[k] for p in out], float) for k in (1, 2, 3, 5))
 order = hh + kn * .4 - np.arange(len(out)) * 1e-6
