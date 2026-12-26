@@ -27,7 +27,7 @@ def shot(name): open(f'out/shots/{name}.png', 'wb').write(subprocess.check_outpu
 print('browser', js('navigator.userAgent'), '| camera field of view', js('Phone.fov()'))
 js("document.getElementById('camera').click()")
 checks = {'mountains worked out from GPS': wait('!!mf.view', 150), 'motion sensor': wait('mf.pose.ready', 20), 'camera picture': wait("document.querySelector('video').videoWidth > 0", 20)}
-time.sleep(3); shot('2-camera')
+time.sleep(3); shot('2-camera'); checks['no stale message'] = 'No location' not in js("document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent")
 print('title', js("document.getElementById('title').textContent + ' / ' + document.getElementById('sub').textContent"), '| message', js("document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent"), '| compass known', js('mf.pose.offset !== null'))
 js("mf.openView(mf.peaks.find(p => p[0] === 'Peña Ubiña'))"); checks['view from a peak'] = wait("mf.view?.peak?.[0] === 'Peña Ubiña'", 150)
 time.sleep(3); shot('3-view')

@@ -43,7 +43,7 @@ function setMode(m) {
 function setTitle(a, b = '') { $('title').textContent = a; $('sub').textContent = b; }
 
 // ---------- camera ----------
-let stream, watch, lock;
+let stream, watch, lock, noPlace = false;
 async function openCamera() {
   // the motion prompt must come straight from the tap on iPhone
   const motion = Pose.allow().catch(() => false);
@@ -72,6 +72,7 @@ function startLocation() {
   if (watch != null) return;
   watch = navigator.geolocation?.watchPosition(p => {
     const c = p.coords, was = here;
+    if (noPlace) { noPlace = false; toast(''); }
     const moved = was ? frame(was.lat, was.lon).to(c.latitude, c.longitude)[1] : Infinity;
     // recompute after a real move, or once a rough first fix gets much better
     if (was && moved < Math.max(60, c.accuracy) && !(c.accuracy < was.acc / 2 && moved > 25)) return;
@@ -79,7 +80,7 @@ function startLocation() {
     locate();
   }, e => {
     if (here) return;
-    setTitle('Location off'); toast(e.code === 1 ? 'Allow location so the app knows where you stand.' : 'No location yet. Step outside, with a clear view of the sky.', 0);
+    noPlace = true; setTitle('Location off'); toast(e.code === 1 ? 'Allow location so the app knows where you stand.' : 'No location yet. Step outside, with a clear view of the sky.', 0);
   }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
 }
 async function locate() {
