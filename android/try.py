@@ -31,5 +31,5 @@ time.sleep(3); shot('2-camera')
 print('title', js("document.getElementById('title').textContent + ' / ' + document.getElementById('sub').textContent"), '| message', js("document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent"), '| compass known', js('mf.pose.offset !== null'))
 js("mf.openView(mf.peaks.find(p => p[0] === 'Peña Ubiña'))"); checks['view from a peak'] = wait("mf.view?.peak?.[0] === 'Peña Ubiña'", 150)
 time.sleep(3); shot('3-view')
-subprocess.run('adb shell input keyevent 4', shell=True); time.sleep(2); checks['back button'] = js("document.body.dataset.mode") == 'camera'
+subprocess.run('adb shell input keyevent 4', shell=True); checks['back button'] = wait("document.body.dataset.mode === 'camera'", 12)
 print(json.dumps(checks, indent=1)); assert all(checks.values())

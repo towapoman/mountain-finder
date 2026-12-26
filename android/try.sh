@@ -5,6 +5,7 @@ cd "$(dirname "$0")"; mkdir -p out/shots; P=com.towapoman.mountainfinder
 trap 'adb logcat -d > out/shots/log.txt || true' EXIT
 adb install -r "$1"
 for x in CAMERA ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION; do adb shell pm grant $P android.permission.$x; done
+adb shell settings put global hide_error_dialogs 1      # a slow launcher must not cover the app
 adb shell settings put secure location_mode 3
 adb emu geo fix -5.8705 43.3845
 adb shell am start -W -n $P/.MainActivity
