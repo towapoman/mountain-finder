@@ -58,7 +58,7 @@ export function blend(a, b, k) {
    jumpy. So: follow the gyroscope, and learn its heading error slowly from the compass. */
 export class Pose {
   constructor(onChange) {
-    this.raw = null; this.smooth = null; this.offset = null; this.locked = false; this.samples = 0; this.stray = 0; this.speed = 0;
+    this.raw = null; this.smooth = null; this.offset = null; this.locked = false; this.samples = 0; this.stray = 0; this.trail = [];
     this.user = { yaw: 0, pitch: 0, roll: 0 }; this.place = [43.3, -5.8]; this.onChange = onChange; this.accuracy = null;
     this.relative = null;
   }
@@ -73,12 +73,17 @@ export class Pose {
     addEventListener('deviceorientation', e => this.motion(e));
     addEventListener('deviceorientationabsolute', e => this.compass(e));
   }
+  /* How fast the phone turns, in radians a second, over the last tenth of a second or so. Readings can arrive in
+     bunches, which makes the step between two of them useless; and none arrive at all while it is quite still. */
+  get speed() {
+    const t = this.trail, n = t.length, now = performance.now(); if (n < 2 || now - t[n - 1].t > 250) return 0;
+    const a = t[0].f, b = t[n - 1].f; return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / Math.max(60, t[n - 1].t - t[0].t) * 1000;
+  }
   screen() { return screen.orientation?.angle ?? (window.orientation || 0); }
   motion(e) {
     if (e.alpha == null || e.beta == null) return;
     const b = basis(e.alpha, e.beta, e.gamma, this.screen());
-    const was = this.last; this.last = performance.now();
-    if (this.raw) { const turn = Math.hypot(b.f[0] - this.raw.f[0], b.f[1] - this.raw.f[1], b.f[2] - this.raw.f[2]) / Math.max(4, this.last - was) * 1000; this.speed = this.speed * .8 + turn * .2; }
+    this.last = performance.now(); this.trail.push({ t: this.last, f: b.f }); while (this.trail.length > 2 && this.last - this.trail[1].t > 120) this.trail.shift();
     this.raw = b; this.relative = [e.alpha, e.beta, e.gamma]; this.onMotion?.(e.timeStamp || this.last, b);
     if (e.webkitCompassHeading != null && e.webkitCompassAccuracy >= 0) {
       this.accuracy = e.webkitCompassAccuracy;

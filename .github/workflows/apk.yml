@@ -1,6 +1,6 @@
 name: Android app
 on:
-  push: { branches: [main], paths: ['android/**', 'js/**', 'data/**', 'index.html', 'style.css', '.github/workflows/apk.yml'] }
+  push: { branches: [main], paths: ['android/**', 'js/**', 'data/**', 'fonts/**', 'opening.webp', 'index.html', 'style.css', '.github/workflows/apk.yml'] }
   workflow_dispatch:
 permissions: { contents: write }
 jobs:
@@ -43,4 +43,5 @@ jobs:
         with: { name: screenshots, path: android/out/shots }
       - name: Release (phones with the app fetch the update from here)
         env: { GH_TOKEN: '${{ github.token }}' }
+        if: github.ref == 'refs/heads/main'
         run: gh release create v1.${{ github.run_number }} android/out/release/* --target ${{ github.sha }} --title "Mountain Finder 1.${{ github.run_number }}" --notes "To install, open mountain-finder.apk on your phone. The other files are for updates over the air."

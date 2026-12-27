@@ -1,10 +1,11 @@
 // Works out everything visible from a point: terrain, ridge lines and named peaks.
 import { frame, slope, D2R, REFRACTION } from './geo.js';
 import { REACH, sample } from './terrain.js';
+import { colour, lit, world } from './land.js';
 
 export const COLS = 7200;                        // one ray every 0.05 degrees
 const STEP = [20, 40, 80, 160], TOP = 3420;      // march step per level (m); highest ground in the data
-const THIN = 0.02 * D2R, CHUNK = 50;
+const THIN = 0.045 * D2R, CHUNK = 50;
 
 // distances of the samples along every ray
 const DIST = [], LEVEL = [];
@@ -25,12 +26,20 @@ function smooth(m, x, y) {
   return row(k - W) * v0 + row(k) * v1 + row(k + W) * v2 + row(k + 2 * W) * v3;
 }
 
-export function computeView(mos, lat, lon, h0, progress = () => {}) {
+export function computeView(mos, lat, lon, h0, progress = () => {}, every = 1) {
+  const g = viewSteps(mos, lat, lon, h0, every); let s; while (!(s = g.next()).done) progress(s.value); return s.value;
+}
+// The same in small steps, so a worker can listen in between. every = 4 works out one ray in four and repeats it: a quick draft.
+export function* viewSteps(mos, lat, lon, h0, every = 1) {
   const fr = frame(lat, lon), n = DIST.length;
-  const start = new Uint32Array(COLS + 1), el = new Grow(Float32Array, 1 << 20), dist = new Grow(Float32Array, 1 << 20), shade = new Grow(Uint8Array, 1 << 20);
+  const start = new Uint32Array(COLS + 1), el = new Grow(Float32Array, 1 << 20), dist = new Grow(Float32Array, 1 << 20), shade = new Grow(Uint8Array, 1 << 20), steep = new Grow(Uint8Array, 1 << 20);
   const top = new Float32Array(COLS), topD = new Float32Array(COLS);
   for (let c = 0; c < COLS; c++) {
     start[c] = el.n;
+    if (c % every) {
+      const a = start[c - c % every], b = start[c - c % every + 1]; for (let i = a; i < b; i++) { el.push(el.a[i]); dist.push(dist.a[i]); steep.push(steep.a[i]); shade.push(shade.a[i]); }
+      top[c] = top[c - 1]; topD[c] = topD[c - 1]; continue;
+    }
     const az = c / COLS * 2 * Math.PI, R = fr.radius(az), sa = Math.sin(az), ca = Math.cos(az);
     let max = -10, hidden = true, first = el.n, la = 0, lo = 0, dla = 0, dlo = 0;
     for (let i = 0; i < n; i++) {
@@ -60,52 +69,47 @@ export function computeView(mos, lat, lon, h0, progress = () => {}) {
       if (t <= max) { if (L === 3 && !inside) break; hidden = true; continue; }   // open sea past its horizon
       max = t;
       const e = Math.atan(t);
-      let s;
-      if (h < 0.5) s = 255;                      // sea
-      else {
-        const cell = m.step * 111000;
+      // finer than a screen can show: move the last sample up instead of adding one
+      const z = el.n, sea = h < 0.5;
+      if (!hidden && z - first > 1 && e - el.a[z - 2] < THIN && !(shade.a[z - 1] & 1) && (shade.a[z - 1] === 254) === sea) { el.a[z - 1] = e; dist.a[z - 1] = d; continue; }
+      let s = 254, sl = 0;                       // 254: sea; the last bit marks the first ground after a gap
+      if (!sea) {
+        const cell = m.step * 111000, kx = 1 / (cell * Math.cos(la * D2R));
         let gx, gy;
-        if (soft) { gx = (smooth(m, x + .5, y) - smooth(m, x - .5, y)) / (cell * Math.cos(la * D2R)); gy = (smooth(m, x, y + .5) - smooth(m, x, y - .5)) / cell; }
-        else { gx = ((a10 - a00) * (1 - fy) + (a11 - a01) * fy) / (cell * Math.cos(la * D2R));
-          gy = ((a01 - a00) * (1 - fx) + (a11 - a10) * fx) / cell; }
-        // light from the north-west, 40 degrees up
-        s = Math.max(0, Math.min(253, 253 * (0.643 + 0.542 * gx - 0.542 * gy) / Math.sqrt(1 + gx * gx + gy * gy))) & 254;
+        if (soft) { gx = (smooth(m, x + .5, y) - smooth(m, x - .5, y)) * kx; gy = (smooth(m, x, y + .5) - smooth(m, x, y - .5)) / cell; }
+        else { gx = ((a10 - a00) * (1 - fy) + (a11 - a01) * fy) * kx; gy = ((a01 - a00) * (1 - fx) + (a11 - a10) * fx) / cell; }
+        s = Math.min(252, 253 * lit(gx, gy)) & 254; sl = Math.min(255, 100 * Math.hypot(gx, gy));
       }
-      const z = el.n;
-      if (!hidden && z - first > 1 && !(shade.a[z - 1] & 1) && e - el.a[z - 2] < THIN) { el.a[z - 1] = e; dist.a[z - 1] = d; shade.a[z - 1] = s; }
-      else { el.push(e); dist.push(d); shade.push(s === 255 ? (hidden ? 255 : 254) : hidden ? s | 1 : s); }
+      el.push(e); dist.push(d); steep.push(sl); shade.push(hidden ? s | 1 : s);
       hidden = false;
     }
     top[c] = el.n > first ? el.a[el.n - 1] : -0.1; topD[c] = el.n > first ? dist.a[el.n - 1] : 0;
-    if (c % 360 === 0) progress(c / COLS);
+    if (c % 180 === 0) yield c / COLS;
   }
   start[COLS] = el.n;
-  const v = { lat, lon, h0, start, el: el.done(), dist: dist.done(), shade: shade.done(), top, topD };
+  const v = { lat, lon, h0, start, el: el.done(), dist: dist.done(), shade: shade.done(), steep: steep.done(), top, topD };
   v.ridges = ridgeLines(v);
-  v.color = paint(v, fr);
   return v;
 }
 
-// Colour of every visible sample: land by height, lit from the north-west, fading into the haze
-const LAND = [[0, 118, 156, 92], [600, 138, 163, 98], [1200, 170, 166, 112], [1700, 184, 170, 138], [2200, 201, 193, 178], [2700, 226, 222, 214]];
-const HAZE = [178, 204, 222];
-function paint(v, fr) {
-  const out = new Uint32Array(v.el.length);
-  for (let c = 0; c < COLS; c++) {
-    const R = fr.radius(c / COLS * 2 * Math.PI);
-    for (let i = v.start[c]; i < v.start[c + 1]; i++) {
-      const d = v.dist[i], s = v.shade[i], far = 1 - Math.exp(-d / 48000); let r, g, b;
-      if (s >= 254) { r = 92; g = 148; b = 178; }
-      else {
-        const h = v.h0 + d * Math.tan(v.el[i] - REFRACTION * d / R / 2) + d * d / R / 2;
-        let k = 1; while (k < LAND.length - 1 && h > LAND[k][0]) k++;
-        const A = LAND[k - 1], B = LAND[k], f = Math.max(0, Math.min(1, (h - A[0]) / (B[0] - A[0]))), q = 0.34 + s / 253 * 0.72, blue = Math.max(0, 1 - q) * 0.55;
-        r = (A[1] + (B[1] - A[1]) * f) * q; g = (A[2] + (B[2] - A[2]) * f) * q; b = (A[3] + (B[3] - A[3]) * f) * q;
-        r += (72 - r) * blue; g += (92 - g) * blue; b += (128 - b) * blue;       // shadows take the colour of the sky
-      }
-      r += (HAZE[0] - r) * far; g += (HAZE[1] - g) * far; b += (HAZE[2] - b) * far;
-      out[i] = 0xff000000 | Math.min(255, b) << 16 | Math.min(255, g) << 8 | Math.min(255, r);
-    }
+// Colours of one ray, worked out when it first comes on screen
+export function tint(v, c) {
+  if (!v.color) { v.color = new Uint32Array(v.el.length); v.done = new Uint8Array(COLS); v.fr = frame(v.lat, v.lon); v.at = world(v.lat, v.lon); }
+  if (v.done[c]) return; v.done[c] = 1;
+  const az = c / COLS * 2 * Math.PI, R = v.fr.radius(az), sa = Math.sin(az), ca = Math.cos(az), [X, Y] = v.at;
+  for (let i = v.start[c]; i < v.start[c + 1]; i++) {
+    const d = v.dist[i], h = v.shade[i] >= 254 ? 0 : Math.max(1, v.h0 + d * Math.tan(v.el[i] - REFRACTION * d / R / 2) + d * d / R / 2);
+    v.color[i] = colour(h, v.shade[i] / 253, v.steep[i] / 100, d, X + d * sa, Y + d * ca);
+  }
+}
+
+// A small map, north up: the ground between two points, lit from the north-west as maps are
+export function drawMap(mos, lat, lon, spanX, w, h) {
+  const out = new Uint32Array(w * h), m = spanX / w, L = Math.max(0, REACH.findIndex(r => spanX < r * 1.2)), kx = 1 / (111320 * Math.cos(lat * D2R)), ky = 1 / 111130;
+  const at = (x, y) => sample(mos[L], lat + y * ky, lon + x * kx), e = Math.max(m, STEP[L] * 1.2);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const x = (i - w / 2) * m, y = (h / 2 - j) * m, z = at(x, y), gx = (at(x + e, y) - at(x - e, y)) / 2 / e, gy = (at(x, y + e) - at(x, y - e)) / 2 / e;
+    const [X, Y] = world(lat, lon); out[j * w + i] = colour(z, Math.max(0, (.6 + gx * 1.1 - gy * 1.1) / Math.sqrt(1 + 2.4 * (gx * gx + gy * gy))) * .95, Math.hypot(gx, gy), 1500, X + x, Y + y);
   }
   return out;
 }

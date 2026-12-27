@@ -12,22 +12,24 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def app(args=(), **context):
+def app(args=(), init=None, block=None, **context):
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=str(ROOT)))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     with sync_playwright() as p:
         b = p.chromium.launch(channel='chrome', args=list(args))
         c = b.new_context(**{'viewport': {'width': 390, 'height': 844}, 'device_scale_factor': 2, 'has_touch': True, 'is_mobile': True, **context})
         page = c.new_page(); page.errors = []
+        if init: page.add_init_script(init)
+        if block: page.route(block, lambda r: r.abort())
         page.on('pageerror', lambda e: page.errors.append(str(e)))
         page.on('console', lambda m: m.type == 'error' and page.errors.append(m.text))
         page.goto(f'http://127.0.0.1:{srv.server_port}/')
         page.wait_for_function('window.mf && mf.peaks.length')
-        yield page
+        page.wait_for_timeout(100); yield page
         b.close()
     srv.shutdown()
 
 
 def open_view(page, name):
     page.evaluate('n => mf.openView(mf.peaks.find(p => p[0] === n))', name)
-    page.wait_for_function('n => mf.view?.peak?.[0] === n', arg=name, timeout=60000)
+    page.wait_for_function('n => mf.view?.peak?.[0] === n && !mf.view.rough', arg=name, timeout=60000)

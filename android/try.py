@@ -28,8 +28,9 @@ if sys.argv[1] == 'version':
     ok = wait('!!window.mf && mf.peaks.length > 0', 20); got = js('Phone.version()')
     print('starts', ok, 'version', got, 'expected', sys.argv[2]); assert ok and got == int(sys.argv[2]); sys.exit()
 print('browser', js('navigator.userAgent'), '| camera field of view', js('Phone.fov()'))
-checks = {'mountains worked out from GPS': wait('!!mf.view', 150), 'motion sensor': wait('mf.pose.ready', 20), 'camera picture': wait("document.querySelector('video').videoWidth > 0", 20)}
-checks['lines drawn per picture'] = wait('mf.inStep', 10); checks['matching runs'] = wait('!!mf.match', 20); time.sleep(3); shot('2-camera'); checks['no stale message'] = 'No location' not in js("document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent")
+checks = {'first screen': js("document.body.dataset.mode") == 'home'}; js("document.getElementById('camera').click()")
+checks |= {'mountains worked out from GPS': wait('!!mf.view', 150), 'motion sensor': wait('mf.pose.ready', 20), 'camera picture': wait("document.querySelector('video').videoWidth > 0", 20)}
+checks['lines drawn per picture'] = wait('mf.inStep', 10); checks['matching runs'] = wait('!!mf.match', 20); time.sleep(3); shot('2-camera'); checks['nothing in the way'] = not js("document.body.classList.contains('noted')"); checks['page knows the edges'] = js("parseInt(document.documentElement.style.getPropertyValue('--st'))") > 10; checks['no stale message'] = 'No location' not in js("document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent")
 print('title', js("document.getElementById('title').textContent + ' / ' + document.getElementById('sub').textContent"), '| message', js("document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent"), '| zoom range', js("JSON.stringify(document.querySelector('video').srcObject.getVideoTracks()[0].getCapabilities().zoom || null)"), '| compass known', js('mf.pose.offset !== null'))
 js("mf.scaleBy(1.6)"); time.sleep(3); shot('2-zoomed'); print('zoom', js('mf.zoom'), 'by the camera', js('mf.lens')); checks['zoom'] = js('mf.zoom') > 1.5
 js("mf.openView(mf.peaks.find(p => p[0] === 'Peña Ubiña'))"); checks['view from a peak'] = wait("mf.view?.peak?.[0] === 'Peña Ubiña'", 150)

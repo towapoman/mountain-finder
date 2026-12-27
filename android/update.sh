@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."; V=$1; O=$2; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$O" "$T/w/data"
-cp -r index.html style.css app.webmanifest icon.svg icon-180.png icon-512.png js "$T/w/"; cp data/peaks.json "$T/w/data/"; [ -z "${BREAK:-}" ] || echo 'throw 1' > "$T/w/js/app.js"
+cp -r index.html style.css app.webmanifest icon.svg icon-180.png icon-512.png js fonts opening.webp "$T/w/"; cp data/peaks.json data/info.json "$T/w/data/"; [ -z "${BREAK:-}" ] || echo 'throw 1' > "$T/w/js/app.js"
 echo "$V" > "$T/w/version"; echo "$V" > "$O/update.version"
 rm -f "$O/update.zip"; (cd "$T/w" && zip -qr "$T/u.zip" .); mv "$T/u.zip" "$O/update.zip"
 openssl pkcs12 -in "$KEYSTORE" -passin env:KEYSTORE_PASS -nodes -nocerts -legacy 2>/dev/null > "$T/k.pem" || openssl pkcs12 -in "$KEYSTORE" -passin env:KEYSTORE_PASS -nodes -nocerts > "$T/k.pem"

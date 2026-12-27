@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 V=${1:?version number}; BT=$(ls -d "$ANDROID_HOME"/build-tools/35.* | sort -V | tail -1); JAR=$ANDROID_HOME/platforms/android-34/android.jar
 rm -rf out; mkdir -p out/assets/www out/classes out/dex
-cp -r ../index.html ../style.css ../app.webmanifest ../icon.svg ../icon-180.png ../icon-512.png ../js ../data out/assets/www/
+cp -r ../index.html ../style.css ../app.webmanifest ../icon.svg ../icon-180.png ../icon-512.png ../js ../fonts ../opening.webp ../data out/assets/www/
 "$BT/aapt2" compile --dir res -o out/res.zip
 "$BT/aapt2" link -o out/base.apk -I "$JAR" --manifest AndroidManifest.xml -A out/assets -0 bin -0 png \
   --version-code "$V" --version-name "1.$V" ${DEBUG:+--debug-mode} out/res.zip
